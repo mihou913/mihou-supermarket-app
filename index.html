@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>米豪超市比價APP</title>
+    <!-- 引入核心庫 -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+        
+        body { 
+            background-color: #f3f4f6; 
+            font-family: 'Noto Sans TC', -apple-system, sans-serif;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        /* 磨砂玻璃效果 */
+        .glass-effect {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+        }
+
+        /* 漸層按鈕 */
+        .btn-gradient {
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+        }
+
+        /* 卡片柔和陰影 */
+        .card-shadow {
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+        }
+
+        /* 自定義捲軸 */
+        ::-webkit-scrollbar { width: 4px; }
+        ::-webkit-scrollbar-thumb { background: #e5e7eb; border-radius: 10px; }
+
+        /* 動畫 */
+        .animate-slide-up { animation: slideUp 0.4s ease-out forwards; }
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        /* 地區選擇器自定義 */
+        .region-select {
+            appearance: none;
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke='white'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='M19 9l-7 7-7-7'%3E%3C/path%3E%3C/svg%3E");
+            background-repeat: no-repeat;
+            background-position: right 4px center;
+            background-size: 10px;
+        }
+
+        .shake { animation: shake 0.5s; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <!-- Firebase SDK (Compat Version) -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- SVG 圖示組件 ---
+        const Icon = ({ name, size = 24, className = "" }) => {
+            const icons = {
+                lock: <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5L13 13M9 22v-4a4.8 4.8 0 0 1 1-3.5L11 13M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM12 11V7M8 21h8" />,
+                shield: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />,
+                store: <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM9 22V12h6v10" />,
+                plus: <path d="M12 5v14M5 12h14" />,
+                mapPin: <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0zM12 7a3 3 0 1 0 0 6 3 3 0 1 0 0-6z" />,
+                image: (
+                    <React.Fragment>
+                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                        <circle cx="8.5" cy="8.5" r="1.5" />
+                        <polyline points="21 15 16 10 5 21" />
+                    </React.Fragment>
+                ),
+                pencil: <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />,
+                camera: (
+                    <React.Fragment>
+                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                        <circle cx="12" cy="13" r="4" />
+                    </React.Fragment>
+                ),
+                tag: <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01" />,
+                sparkles: <path d="M12 3l1.91 5.81L20 10.73l-4.55 4.39L16.48 21 12 18.27 7.52 21l1.03-5.88L4 10.73l6.09-1.92L12 3z" />,
+                bag: <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />,
+                upload: <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
+            };
+
+            return (
+                <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width={size}
+                    height={size}
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={className}
+                >
+                    {icons[name] || <circle cx="12" cy="12" r="10" />}
+                </svg>
+            );
+        };
+
+        // --- Firebase 密鑰 (嘉豪專屬) ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyDK_xqI98PX4JpfXzo6tIh2V5Q7C8eH-w4",
+            authDomain: "mihou-supermarket-app.firebaseapp.com",
+            projectId: "mihou-supermarket-app",
+            storageBucket: "mihou-supermarket-app.firebasestorage.app",
+            messagingSenderId: "721321905317",
+            appId: "1:721321905317:web:8862d357430f384a1a914c"
+        };
+
+        if (!firebase.apps.length) {
+            firebase.initializeApp(firebaseConfig);
+        }
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+        const appId = "mihou-supermarket-app";
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [isUnlocked, setIsUnlocked] = useState(false);
+            const [passcodeInput, setPasscodeInput] = useState('');
+            const [passcodeError, setPasscodeError] = useState(false);
+            const [loading, setLoading] = useState(true);
+            const APP_PASSWORD = '8';
+
+            const [items, setItems] = useState([]);
+            const [supermarketsMap, setSupermarketsMap] = useState({'澳門': [], '中國內地': []});
+            const [categories, setCategories] = useState(['熱門推薦', '飲料', '零食', '日用品', '生鮮水果']);
+            const [activeCategory, setActiveCategory] = useState('飲料');
+            const [activeRegion, setActiveRegion] = useState('澳門');
+
+            const [modals, setModals] = useState({ shop: false, item: false, edit: false });
+            const [newStore, setNewStore] = useState('');
+            const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '' });
+            const [editingItem, setEditingItem] = useState(null);
+
+            useEffect(() => {
+                auth.signInAnonymously().catch(err => console.error(err));
+                return auth.onAuthStateChanged(u => setUser(u));
+            }, []);
+
+            useEffect(() => {
+                if (!user) return;
+                const unsubSettings = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config')
+                    .onSnapshot(snap => {
+                        if (snap.exists) {
+                            const data = snap.data();
+                            setSupermarketsMap(data.supermarkets || {'澳門': [], '中國內地': []});
+                            if (data.categories) setCategories(data.categories);
+                        } else {
+                            snap.ref.set({
+                                supermarkets: {
+                                    '澳門': ['來來超市', '新苗超市', '百佳超市', '泰豐超市'],
+                                    '中國內地': ['大潤發', '沃爾瑪', '盒馬鮮生', '永輝超市']
+                                },
+                                categories: ['熱門推薦', '飲料', '零食', '日用品', '生鮮水果']
+                            });
+                        }
+                    });
+
+                const unsubItems = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items')
+                    .onSnapshot(snap => {
+                        setItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+                        setLoading(false);
+                    }, err => {
+                        console.error(err);
+                        setLoading(false);
+                    });
+
+                return () => { unsubSettings(); unsubItems(); };
+            }, [user]);
+
+            const updateItem = (id, data) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).update(data);
+            const deleteItem = (id) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).delete();
+            const addItem = () => {
+                if (!newItem.name) return;
+                db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').add({ ...newItem, region: activeRegion });
+                setNewItem({name:'', category: categories[0], imageUrl:''});
+                setModals({...modals, item: false});
+            };
+
+            const handleImg = (e, cb) => {
+                const f = e.target.files[0];
+                if (!f) return;
+                const r = new FileReader();
+                r.onload = (ev) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        const size = 600;
+                        let w = img.width, h = img.height;
+                        if (w > h) { h *= size / w; w = size; } else { w *= size / h; h = size; }
+                        canvas.width = w; canvas.height = h;
+                        ctx.drawImage(img, 0, 0, w, h);
+                        cb(canvas.toDataURL('image/jpeg', 0.7));
+                    };
+                    img.src = ev.target.result;
+                };
+                r.readAsDataURL(f);
+            };
+
+            if (loading) return (
+                <div className="h-screen flex flex-col items-center justify-center bg-white">
+                    <div className="w-12 h-12 border-4 border-emerald-100 border-t-emerald-600 rounded-full animate-spin mb-4"></div>
+                    <p className="text-gray-400 font-bold tracking-widest text-sm italic">米豪比價數據同步中...</p>
+                </div>
+            );
+
+            if (!isUnlocked) return (
+                <div className="h-screen bg-[#059669] flex items-center justify-center p-6 overflow-hidden relative">
+                    <div className="absolute top-[-10%] left-[-10%] w-64 h-64 bg-emerald-400 rounded-full blur-3xl opacity-30 animate-pulse"></div>
+                    <div className="absolute bottom-[-10%] right-[-10%] w-64 h-64 bg-emerald-800 rounded-full blur-3xl opacity-30"></div>
+                    
+                    <div className="bg-white/95 backdrop-blur-lg p-10 rounded-[3rem] shadow-2xl w-full max-w-sm text-center relative z-10 card-shadow">
+                        <div className="w-24 h-24 bg-emerald-50 rounded-full flex items-center justify-center mx-auto mb-8 shadow-inner text-emerald-600">
+                            <Icon name="shield" size={48} />
+                        </div>
+                        <h1 className="text-3xl font-black mb-2 text-gray-800 tracking-tight">米豪超市比價APP</h1>
+                        <p className="text-[10px] text-gray-400 font-bold tracking-[0.2em] mb-12 uppercase">Private Verification</p>
+                        
+                        <div className="relative mb-8">
+                            <input 
+                                type="password" 
+                                value={passcodeInput} 
+                                onChange={(e) => { setPasscodeInput(e.target.value); setPasscodeError(false); }}
+                                onKeyDown={(e) => e.key === 'Enter' && passcodeInput === APP_PASSWORD && setIsUnlocked(true)}
+                                className={`w-full p-5 bg-gray-50 border-2 rounded-[1.5rem] text-center text-4xl font-black outline-none transition-all ${passcodeError ? 'border-red-300 shake' : 'border-transparent focus:border-emerald-500 focus:bg-white'}`} 
+                                placeholder="通行碼"
+                                autoFocus
+                            />
+                        </div>
+                        
+                        <button onClick={() => passcodeInput === APP_PASSWORD ? setIsUnlocked(true) : setPasscodeError(true)} className="w-full py-5 btn-gradient text-white rounded-[1.5rem] font-black text-lg active:scale-95 transition-all">
+                            驗證進入
+                        </button>
+                        {passcodeError && <p className="text-red-500 text-xs mt-6 font-bold animate-bounce text-center">❌ 密碼錯誤，請重試</p>}
+                    </div>
+                </div>
+            );
+
+            const currentItems = items.filter(i => i.category === activeCategory && (i.region === activeRegion || !i.region));
+            const currentSMs = supermarketsMap[activeRegion] || [];
+
+            return (
+                <div className="h-screen flex flex-col bg-[#f8fafc] max-w-md mx-auto shadow-2xl overflow-hidden relative">
+                    <header className="bg-emerald-600 text-white px-6 pt-8 pb-10 flex justify-between items-center shrink-0 rounded-b-[2.5rem] shadow-xl relative z-20">
+                        <div className="flex flex-col">
+                            <h1 className="text-2xl font-black italic tracking-tighter uppercase leading-none">米豪比價</h1>
+                            <div className="mt-2 bg-emerald-900/30 px-3 py-1.5 rounded-full text-[11px] font-black border border-white/10 flex items-center gap-2">
+                                <Icon name="mapPin" size={12} className="text-emerald-300" />
+                                <select value={activeRegion} onChange={(e) => setActiveRegion(e.target.value)} className="bg-transparent outline-none cursor-pointer region-select pr-5">
+                                    <option value="澳門">📍 澳門地區</option>
+                                    <option value="中國內地">📍 中國內地</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div className="flex gap-3">
+                            <button onClick={() => setModals({...modals, shop: true})} className="p-3 bg-white/10 rounded-2xl active:scale-90 hover:bg-white/20 transition-all border border-white/5 shadow-lg"><Icon name="store" size={22} /></button>
+                            <button onClick={() => setModals({...modals, item: true})} className="p-3 bg-white/10 rounded-2xl active:scale-90 hover:bg-white/20 transition-all border border-white/5 shadow-lg"><Icon name="plus" size={22} /></button>
+                        </div>
+                    </header>
+
+                    <div className="flex flex-1 overflow-hidden -mt-6">
+                        <div className="w-20 bg-transparent overflow-y-auto pt-10 pb-4 shrink-0 flex flex-col items-center">
+                            {categories.map(cat => (
+                                <button 
+                                    key={cat} 
+                                    onClick={() => setActiveCategory(cat)} 
+                                    className={`w-14 h-24 mb-3 rounded-2xl flex flex-col items-center justify-center gap-2 transition-all duration-300 ${activeCategory === cat ? 'bg-emerald-600 text-white shadow-lg scale-105' : 'text-gray-300 hover:text-gray-400'}`}
+                                >
+                                    <Icon name={cat === '熱門推薦' ? 'sparkles' : 'tag'} size={14} />
+                                    <span className="[writing-mode:vertical-rl] text-[10px] font-black tracking-widest leading-none">{cat}</span>
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto px-4 pt-10 pb-8 bg-white/40 backdrop-blur-sm rounded-tl-[3rem] card-shadow">
+                            <div className="flex justify-between items-center mb-6 px-2">
+                                <h2 className="text-xs font-black text-gray-400 uppercase tracking-widest italic">{activeCategory}</h2>
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-3 py-1 rounded-full">{currentItems.length} 項數據</span>
+                            </div>
+
+                            {currentItems.length === 0 ? (
+                                <div className="h-64 flex flex-col items-center justify-center opacity-10">
+                                    <Icon name="bag" size={64} />
+                                    <p className="mt-4 font-black italic">暫無數據</p>
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    {currentItems.map((item, idx) => (
+                                        <div key={item.id} className="bg-white p-4 rounded-[2rem] card-shadow flex gap-4 animate-slide-up relative" style={{animationDelay: `${idx * 0.05}s`}}>
+                                            <div className="w-20 h-20 rounded-2xl overflow-hidden shrink-0 shadow-sm relative group" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
+                                                {item.imageUrl ? <img src={item.imageUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center bg-gray-50 text-gray-200"><Icon name="image" size={24} /></div>}
+                                                <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all cursor-pointer"><Icon name="pencil" size={14} className="text-white" /></div>
+                                            </div>
+                                            <div className="flex-1 min-w-0 flex flex-col justify-between py-1">
+                                                <div className="flex justify-between items-start">
+                                                    <h3 className="font-black text-gray-800 text-[14px] truncate leading-tight cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>{item.name}</h3>
+                                                    <button onClick={() => {if(confirm('確定刪除？')) deleteItem(item.id)}} className="text-gray-200 hover:text-red-400 transition-colors ml-1">✕</button>
+                                                </div>
+                                                <div className="mt-3 space-y-2">
+                                                    <PriceRow label="最平" color="text-emerald-600" bg="bg-emerald-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
+                                                    <PriceRow label="最貴" color="text-red-500" bg="bg-red-50" options={currentSMs} store={item.mostExpensiveAt} price={item.mostExpensivePrice} onStore={(v)=>updateItem(item.id,{mostExpensiveAt:v})} onPrice={(v)=>updateItem(item.id,{mostExpensivePrice:v})} />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {Object.entries(modals).map(([key, isOpen]) => isOpen && (
+                        <div key={key} className="fixed inset-0 z-[100] flex items-center justify-center p-6 animate-in">
+                            <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setModals({...modals, [key]: false})}></div>
+                            <div className="bg-white w-full rounded-[2.5rem] p-8 shadow-2xl relative z-10 max-w-sm overflow-hidden">
+                                <h3 className="text-xl font-black mb-6 italic tracking-tight uppercase flex items-center gap-3">
+                                    <Icon name={key === 'shop' ? 'store' : key === 'item' ? 'plus' : 'pencil'} className="text-emerald-600" />
+                                    {key === 'shop' ? `新增 ${activeRegion} 超市` : key === 'item' ? '新增比價商品' : '編輯商品'}
+                                </h3>
+                                
+                                {key === 'shop' && <input type="text" value={newStore} onChange={(e)=>setNewStore(e.target.value)} className="w-full p-4 bg-gray-50 rounded-2xl mb-8 outline-none font-bold border-2 focus:border-emerald-500 focus:bg-white transition-all shadow-inner" placeholder="請輸入超市名稱..." autoFocus />}
+                                
+                                {key === 'item' && <div className="space-y-4">
+                                    <input type="text" placeholder="商品名稱 (例: 維他奶)" value={newItem.name} onChange={(e)=>setNewItem({...newItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-emerald-500 shadow-inner" />
+                                    <label className="flex flex-col items-center justify-center p-10 border-2 border-dashed border-emerald-100 bg-emerald-50/20 rounded-[2rem] cursor-pointer hover:bg-emerald-50 transition-all">
+                                        <Icon name="camera" size={32} className="mb-2 text-emerald-600" />
+                                        <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest text-center">{newItem.imageUrl ? '✅ 照片已就緒' : '拍照或選取圖片'}</span>
+                                        <input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setNewItem({...newItem, imageUrl:url}))} />
+                                    </label>
+                                </div>}
+
+                                {key === 'edit' && editingItem && <div className="space-y-5">
+                                    <input type="text" value={editingItem.name} onChange={(e)=>setEditingItem({...editingItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-emerald-700 border-2 border-emerald-100 shadow-inner" />
+                                    <label className="flex items-center justify-center gap-3 w-full p-5 btn-gradient text-white rounded-2xl cursor-pointer font-black text-xs">
+                                        <Icon name="upload" size={18} /> 更換商品圖片
+                                        <input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setEditingItem({...editingItem, imageUrl:url}))} />
+                                    </label>
+                                    {editingItem.imageUrl && <div className="w-28 h-28 mx-auto rounded-3xl overflow-hidden border shadow-inner mt-2"><img src={editingItem.imageUrl} className="w-full h-full object-cover" /></div>}
+                                </div>}
+
+                                <div className="flex gap-4 mt-10">
+                                    <button onClick={()=>setModals({...modals, [key]:false})} className="flex-1 py-4 text-gray-400 font-black uppercase text-xs tracking-widest text-center">取消</button>
+                                    <button onClick={async ()=>{
+                                        if(key === 'shop') {
+                                            if(!newStore.trim()) return;
+                                            const ref = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config');
+                                            const updated = { ...supermarketsMap, [activeRegion]: [...(supermarketsMap[activeRegion]||[]), newStore] };
+                                            await ref.update({ supermarkets: updated });
+                                            setNewStore('');
+                                        } else if(key === 'item') {
+                                            addItem();
+                                        } else {
+                                            await updateItem(editingItem.id, { name: editingItem.name, imageUrl: editingItem.imageUrl });
+                                        }
+                                        setModals({...modals, [key]:false});
+                                    }} className="flex-1 py-4 btn-gradient text-white rounded-2xl font-black text-xs tracking-widest text-center">確認執行</button>
+                                </div>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            );
+        }
+
+        function PriceRow({ label, color, bg, options, store, price, onStore, onPrice }) {
+            return (
+                <div className="flex items-center gap-2 group">
+                    <span className={`text-[8px] font-black uppercase tracking-tighter ${color} ${bg} px-1.5 py-1 rounded-lg shrink-0`}>{label}</span>
+                    <div className="flex-1 relative">
+                        <select value={store || ''} onChange={(e)=>onStore(e.target.value)} className="w-full text-[10px] border-b border-gray-100 outline-none font-bold bg-transparent py-1 truncate cursor-pointer transition-all focus:border-emerald-300">
+                            <option value="">選擇標記</option>
+                            {options.map(s => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                    </div>
+                    <div className={`flex items-center font-black rounded-xl px-2 w-14 h-7 transition-all ${bg} border border-transparent focus-within:border-emerald-200`}>
+                        <span className={`text-[10px] ${color} mr-0.5`}>$</span>
+                        <input type="text" inputMode="decimal" placeholder="0" value={price || ''} onChange={(e)=>onPrice(e.target.value)} className={`w-full text-[10px] text-right outline-none bg-transparent font-black ${color}`} />
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
