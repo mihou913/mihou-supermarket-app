@@ -9,9 +9,40 @@
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 設定 Tailwind 動態主題色 -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        theme: {
+                            50: 'var(--theme-50)',
+                            100: 'var(--theme-100)',
+                            200: 'var(--theme-200)',
+                            300: 'var(--theme-300)',
+                            400: 'var(--theme-400)',
+                            500: 'var(--theme-500)',
+                            600: 'var(--theme-600)',
+                            700: 'var(--theme-700)',
+                            800: 'var(--theme-800)',
+                            900: 'var(--theme-900)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
         
+        :root {
+            /* 預設為經典綠 */
+            --theme-50: #ecfdf5; --theme-100: #d1fae5; --theme-200: #a7f3d0;
+            --theme-300: #6ee7b7; --theme-400: #34d399; --theme-500: #10b981;
+            --theme-600: #059669; --theme-700: #047857; --theme-800: #065f46; --theme-900: #064e3b;
+        }
+
         body { 
             background-color: #f3f4f6; 
             font-family: 'Noto Sans TC', -apple-system, sans-serif;
@@ -19,8 +50,8 @@
         }
 
         .btn-gradient {
-            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-            box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+            background: linear-gradient(135deg, var(--theme-400) 0%, var(--theme-600) 100%);
+            box-shadow: 0 4px 12px var(--theme-200);
         }
 
         .card-shadow {
@@ -38,7 +69,7 @@
 
         .sidebar-active {
             background: white;
-            color: #059669;
+            color: var(--theme-600);
             box-shadow: -10px 0 20px rgba(0,0,0,0.03);
             border-radius: 2rem 0 0 2rem;
             transform: translateX(4px);
@@ -87,10 +118,12 @@
                 bag: <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4zM3 6h18M16 10a4 4 0 0 1-8 0" />,
                 upload: <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />,
                 hash: <path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18" />,
+                search: <React.Fragment><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></React.Fragment>,
                 settings: <React.Fragment><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></React.Fragment>,
                 trash: <React.Fragment><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></React.Fragment>,
                 coffee: <React.Fragment><path d="M18 8h1a4 4 0 0 1 0 8h-1" /><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z" /><line x1="6" y1="1" x2="6" y2="4" /><line x1="10" y1="1" x2="10" y2="4" /><line x1="14" y1="1" x2="14" y2="4" /></React.Fragment>,
-                cookie: <React.Fragment><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" /><path d="M8.5 8.5v.01" /><path d="M16 15.5v.01" /><path d="M12 12v.01" /><path d="M11 17v.01" /><path d="M7 14v.01" /></React.Fragment>
+                cookie: <React.Fragment><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" /><path d="M8.5 8.5v.01" /><path d="M16 15.5v.01" /><path d="M12 12v.01" /><path d="M11 17v.01" /><path d="M7 14v.01" /></React.Fragment>,
+                x: <path d="M18 6L6 18M6 6l12 12" />
             };
 
             return (
@@ -115,6 +148,16 @@
         const db = firebase.firestore();
         const appId = "mihou-supermarket-app";
 
+        // 主題色票庫
+        const THEMES = {
+            emerald: { 50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7', 400: '#34d399', 500: '#10b981', 600: '#059669', 700: '#047857', 800: '#065f46', 900: '#064e3b', name: '經典綠', icon: '🍃' },
+            blue: { 50: '#eff6ff', 100: '#dbeafe', 200: '#bfdbfe', 300: '#93c5fd', 400: '#60a5fa', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8', 800: '#1e40af', 900: '#1e3a8a', name: '海洋藍', icon: '🌊' },
+            rose: { 50: '#fff1f2', 100: '#ffe4e6', 200: '#fecdd3', 300: '#fda4af', 400: '#fb7185', 500: '#f43f5e', 600: '#e11d48', 700: '#be123c', 800: '#9f1239', 900: '#881337', name: '玫瑰紅', icon: '🌹' },
+            amber: { 50: '#fffbeb', 100: '#fef3c7', 200: '#fde68a', 300: '#fcd34d', 400: '#fbbf24', 500: '#f59e0b', 600: '#d97706', 700: '#b45309', 800: '#92400e', 900: '#78350f', name: '活力橘', icon: '🍊' },
+            purple: { 50: '#faf5ff', 100: '#f3e8ff', 200: '#e9d5ff', 300: '#d8b4fe', 400: '#c084fc', 500: '#a855f7', 600: '#9333ea', 700: '#7e22ce', 800: '#6b21a8', 900: '#581c87', name: '夢幻紫', icon: '✨' },
+            slate: { 50: '#f8fafc', 100: '#f1f5f9', 200: '#e2e8f0', 300: '#cbd5e1', 400: '#94a3b8', 500: '#64748b', 600: '#475569', 700: '#334155', 800: '#1e293b', 900: '#0f172a', name: '質感灰', icon: '⚙️' }
+        };
+
         function App() {
             const [user, setUser] = useState(null);
             const [isUnlocked, setIsUnlocked] = useState(false);
@@ -128,13 +171,17 @@
             const [supermarketsMap, setSupermarketsMap] = useState({'澳門': [], '中國內地': []});
             const [activeCategory, setActiveCategory] = useState('飲料');
             const [activeRegion, setActiveRegion] = useState('澳門');
+            const [activeTheme, setActiveTheme] = useState('emerald'); // 當前主題狀態
 
             const [modals, setModals] = useState({ shop: false, item: false, edit: false, catMgr: false });
             const [newStore, setNewStore] = useState('');
-            const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '', tag: '' });
+            const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '', tag: '', unitValue: '', unitType: 'ml' });
             const [editingItem, setEditingItem] = useState(null);
+            const [itemToDelete, setItemToDelete] = useState(null);
             
             const [newCat, setNewCat] = useState({ name: '', icon: 'tag' });
+            const [isSearchActive, setIsSearchActive] = useState(false);
+            const [searchQuery, setSearchQuery] = useState('');
 
             useEffect(() => {
                 auth.signInAnonymously().catch(err => console.error(err));
@@ -151,6 +198,7 @@
                             const rawCats = data.categories || ['熱門推薦', '飲料', '零食', '日用品', '生鮮水果'];
                             const formattedCats = rawCats.map(c => typeof c === 'string' ? { id: c, name: c, icon: c === '熱門推薦' ? 'sparkles' : 'tag' } : c);
                             setCategoryList(formattedCats);
+                            if (data.theme) setActiveTheme(data.theme); // 讀取雲端主題
                         } else {
                             snap.ref.set({
                                 supermarkets: {
@@ -163,7 +211,8 @@
                                     { id: '零食', name: '零食', icon: 'cookie' },
                                     { id: '日用品', name: '日用品', icon: 'tag' },
                                     { id: '生鮮水果', name: '生鮮水果', icon: 'bag' }
-                                ]
+                                ],
+                                theme: 'emerald'
                             });
                         }
                     });
@@ -177,12 +226,23 @@
                 return () => { unsubSettings(); unsubItems(); };
             }, [user]);
 
+            // 動態切換 CSS 變數來實現主題更換
+            useEffect(() => {
+                const root = document.documentElement;
+                const colors = THEMES[activeTheme] || THEMES.emerald;
+                Object.entries(colors).forEach(([key, val]) => {
+                    if (key !== 'name' && key !== 'icon') {
+                        root.style.setProperty(`--theme-${key}`, val);
+                    }
+                });
+            }, [activeTheme]);
+
             const updateItem = (id, data) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).update(data);
             const deleteItem = (id) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).delete();
             const addItem = () => {
                 if (!newItem.name) return;
                 db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').add({ ...newItem, region: activeRegion });
-                setNewItem({name:'', category: categoryList[0]?.name || '', imageUrl:'', tag: ''});
+                setNewItem({name:'', category: categoryList[0]?.name || '', imageUrl:'', tag: '', unitValue: '', unitType: 'ml'});
                 setModals({...modals, item: false});
             };
 
@@ -213,23 +273,27 @@
             };
 
             if (loading) return (
-                <div className="h-screen flex flex-col items-center justify-center bg-white text-emerald-600 font-black italic animate-pulse">
-                    <div className="w-12 h-12 border-4 border-emerald-100 border-t-emerald-600 rounded-full animate-spin mb-4"></div>
+                <div className="h-screen flex flex-col items-center justify-center bg-white text-theme-600 font-black italic animate-pulse">
+                    <div className="w-12 h-12 border-4 border-theme-100 border-t-theme-600 rounded-full animate-spin mb-4"></div>
                     米豪超市比價APP數據同步中...
                 </div>
             );
 
             if (!isUnlocked) return (
-                <div className="h-screen bg-[#059669] flex items-center justify-center p-6 relative overflow-hidden">
-                    <div className="bg-white/95 backdrop-blur-lg p-10 rounded-[3rem] shadow-2xl w-full max-w-sm text-center card-shadow animate-slide-up">
-                        <Icon name="shield" size={48} className="mx-auto mb-6 text-emerald-600" />
+                <div className="h-screen bg-theme-600 flex items-center justify-center p-6 relative overflow-hidden">
+                    <div className="absolute top-[-10%] left-[-10%] w-64 h-64 bg-theme-400 rounded-full blur-3xl opacity-30 animate-pulse"></div>
+                    <div className="absolute bottom-[-10%] right-[-10%] w-64 h-64 bg-theme-800 rounded-full blur-3xl opacity-30"></div>
+                    <div className="bg-white/95 backdrop-blur-lg p-10 rounded-[3rem] shadow-2xl w-full max-w-sm text-center card-shadow animate-slide-up relative z-10">
+                        <div className="w-24 h-24 bg-theme-50 rounded-full flex items-center justify-center mx-auto mb-8 shadow-inner text-theme-600">
+                            <Icon name="shield" size={48} />
+                        </div>
                         <h1 className="text-2xl font-black mb-1 text-gray-800">米豪超市比價APP</h1>
                         <p className="text-[10px] text-gray-400 font-bold mb-10 tracking-[0.2em]">PRIVATE ACCESS ONLY</p>
                         <input 
                             type="password" value={passcodeInput} 
                             onChange={(e) => { setPasscodeInput(e.target.value); setPasscodeError(false); }}
                             onKeyDown={(e) => e.key === 'Enter' && passcodeInput === APP_PASSWORD && setIsUnlocked(true)}
-                            className={`w-full p-5 bg-gray-50 border-2 rounded-[1.5rem] text-center text-4xl font-black outline-none mb-4 ${passcodeError ? 'border-red-300 shake' : 'border-transparent focus:border-emerald-500'}`} 
+                            className={`w-full p-5 bg-gray-50 border-2 rounded-[1.5rem] text-center text-4xl font-black outline-none mb-4 ${passcodeError ? 'border-red-300 shake' : 'border-transparent focus:border-theme-500'}`} 
                             placeholder="通行碼" autoFocus
                         />
                         <button onClick={() => passcodeInput === APP_PASSWORD ? setIsUnlocked(true) : setPasscodeError(true)} className="w-full py-5 btn-gradient text-white rounded-[1.5rem] font-black text-lg active:scale-95 transition-all">驗證進入</button>
@@ -237,26 +301,55 @@
                 </div>
             );
 
-            const currentItems = items.filter(i => i.category === activeCategory && (i.region === activeRegion || !i.region));
+            const currentItems = items.filter(i => {
+                const matchesRegion = i.region === activeRegion || !i.region;
+                if (!matchesRegion) return false;
+                if (isSearchActive && searchQuery) {
+                    const q = searchQuery.toLowerCase();
+                    return i.name.toLowerCase().includes(q) || (i.tag && i.tag.toLowerCase().includes(q));
+                }
+                return i.category === activeCategory;
+            });
             const currentSMs = supermarketsMap[activeRegion] || [];
 
             return (
                 <div className="h-screen flex flex-col bg-[#f8fafc] max-w-md mx-auto shadow-2xl overflow-hidden relative">
-                    <header className="bg-emerald-600 text-white px-6 pt-8 pb-10 flex justify-between items-center shrink-0 rounded-b-[2.5rem] shadow-xl z-20">
-                        <div>
-                            <h1 className="text-xl font-black italic tracking-tighter uppercase leading-none">米豪超市比價APP</h1>
-                            <div className="mt-2 bg-emerald-900/30 px-3 py-1.5 rounded-full text-[11px] font-black border border-white/10 flex items-center gap-2">
-                                <Icon name="mapPin" size={12} className="text-emerald-300" />
-                                <select value={activeRegion} onChange={(e) => setActiveRegion(e.target.value)} className="bg-transparent outline-none cursor-pointer region-select pr-4">
-                                    <option value="澳門">澳門地區</option>
-                                    <option value="中國內地">中國內地</option>
-                                </select>
+                    <header className="bg-theme-600 text-white shrink-0 rounded-b-[2.5rem] shadow-xl z-20 relative transition-all duration-300">
+                        <div className="px-6 pt-8 pb-8 flex justify-between items-center">
+                            <div className="min-w-0">
+                                <h1 className="text-xl font-black italic tracking-tighter uppercase leading-none truncate">米豪超市比價APP</h1>
+                                <div className="mt-2 bg-black/20 px-3 py-1.5 rounded-full text-[11px] font-black border border-white/10 flex items-center gap-2 w-max">
+                                    <Icon name="mapPin" size={12} className="text-theme-300" />
+                                    <select value={activeRegion} onChange={(e) => setActiveRegion(e.target.value)} className="bg-transparent outline-none cursor-pointer region-select pr-4">
+                                        <option value="澳門">澳門地區</option>
+                                        <option value="中國內地">中國內地</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="flex gap-2 shrink-0">
+                                <button onClick={() => { setIsSearchActive(!isSearchActive); if(isSearchActive) setSearchQuery(''); }} className={`p-2.5 rounded-xl active:scale-90 transition-colors ${isSearchActive ? 'bg-white/20' : 'bg-white/10'}`}><Icon name="search" size={20} /></button>
+                                <button onClick={() => setModals({...modals, shop: true})} className="p-2.5 bg-white/10 rounded-xl active:scale-90"><Icon name="store" size={20} /></button>
+                                <button onClick={() => setModals({...modals, item: true})} className="p-2.5 bg-white/10 rounded-xl active:scale-90"><Icon name="plus" size={20} /></button>
                             </div>
                         </div>
-                        <div className="flex gap-2">
-                            <button onClick={() => setModals({...modals, shop: true})} className="p-2.5 bg-white/10 rounded-xl active:scale-90"><Icon name="store" size={20} /></button>
-                            <button onClick={() => setModals({...modals, item: true})} className="p-2.5 bg-white/10 rounded-xl active:scale-90"><Icon name="plus" size={20} /></button>
-                        </div>
+                        {isSearchActive && (
+                            <div className="px-6 pb-6 -mt-2 animate-in slide-in-from-top-2">
+                                <div className="relative">
+                                    <Icon name="search" size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-theme-600" />
+                                    <input 
+                                        type="text" 
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                        placeholder="搜尋商品名稱或標籤..."
+                                        className="w-full py-3 pl-10 pr-10 rounded-2xl outline-none font-bold text-sm text-theme-800 bg-white/95 focus:bg-white transition-colors shadow-inner"
+                                        autoFocus
+                                    />
+                                    {searchQuery && (
+                                        <button onClick={() => setSearchQuery('')} className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 font-black">✕</button>
+                                    )}
+                                </div>
+                            </div>
+                        )}
                     </header>
 
                     <div className="flex flex-1 overflow-hidden -mt-6">
@@ -278,8 +371,10 @@
 
                         <div className="flex-1 overflow-y-auto px-4 pt-10 pb-8 bg-white/40 backdrop-blur-sm rounded-tl-[3rem] card-shadow">
                             <div className="flex justify-between items-center mb-6 px-2">
-                                <h2 className="text-xs font-black text-gray-400 uppercase tracking-widest italic">{activeCategory}</h2>
-                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-3 py-1 rounded-full">{currentItems.length} 項比價</span>
+                                <h2 className="text-xs font-black text-gray-400 uppercase tracking-widest italic">
+                                    {isSearchActive && searchQuery ? '搜尋結果' : activeCategory}
+                                </h2>
+                                <span className="text-[10px] font-bold text-theme-700 bg-theme-100 px-3 py-1 rounded-full">{currentItems.length} 項比價</span>
                             </div>
 
                             <div className="space-y-4">
@@ -290,16 +385,22 @@
                                             <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all cursor-pointer"><Icon name="pencil" size={14} className="text-white" /></div>
                                         </div>
                                         <div className="flex-1 min-w-0 flex flex-col justify-between py-1">
-                                            <div className="flex justify-between items-start">
-                                                <div className="min-w-0">
-                                                    <h3 className="font-black text-gray-800 text-[14px] truncate leading-tight cursor-pointer">{item.name}</h3>
-                                                    {item.tag && <span className="inline-block mt-1 text-[8px] font-bold text-emerald-500 bg-emerald-50 px-1.5 py-0.5 rounded italic">#{item.tag}</span>}
+                                            <div className="flex justify-between items-center">
+                                                <div className="min-w-0 flex-1">
+                                                    <h3 className="font-black text-gray-800 text-[16px] truncate leading-tight cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>{item.name}</h3>
+                                                    {item.tag && <span className="inline-block mt-1 text-[8px] font-bold text-theme-500 bg-theme-50 px-1.5 py-0.5 rounded italic">#{item.tag}</span>}
                                                 </div>
-                                                <button onClick={() => confirm('確定刪除？') && deleteItem(item.id)} className="text-gray-200 hover:text-red-400 transition-colors ml-1">✕</button>
+                                                <div className="flex items-center gap-2 pl-2">
+                                                    {(item.unitValue) && (
+                                                        <span className="text-[14px] font-black text-red-600 bg-red-50 border border-red-100 px-2.5 py-1 rounded-xl shrink-0 shadow-sm">
+                                                            {item.unitValue}<span className="text-[10px] ml-0.5 text-red-400">{item.unitType}</span>
+                                                        </span>
+                                                    )}
+                                                    <button onClick={() => setItemToDelete(item)} className="text-black hover:text-red-600 transition-colors shrink-0 p-2 -mr-2"><Icon name="x" size={20} /></button>
+                                                </div>
                                             </div>
                                             <div className="mt-2 space-y-2">
-                                                <PriceRow label="最平" color="text-emerald-600" bg="bg-emerald-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
-                                                <PriceRow label="最貴" color="text-red-500" bg="bg-red-50" options={currentSMs} store={item.mostExpensiveAt} price={item.mostExpensivePrice} onStore={(v)=>updateItem(item.id,{mostExpensiveAt:v})} onPrice={(v)=>updateItem(item.id,{mostExpensivePrice:v})} />
+                                                <PriceRow label="最平" color="text-theme-600" bg="bg-theme-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
                                             </div>
                                         </div>
                                     </div>
@@ -313,13 +414,13 @@
                             <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setModals({...modals, catMgr: false})}></div>
                             <div className="bg-white w-full rounded-[2.5rem] p-8 shadow-2xl relative z-10 max-sm flex flex-col max-h-[80vh]">
                                 <h3 className="text-xl font-black mb-6 italic tracking-tight uppercase flex items-center gap-3">
-                                    <Icon name="settings" className="text-emerald-600" /> 管理商品分類
+                                    <Icon name="settings" className="text-theme-600" /> 設定與管理
                                 </h3>
                                 
-                                <div className="overflow-y-auto flex-1 space-y-3 mb-6 pr-2">
+                                <div className="overflow-y-auto flex-1 space-y-3 pr-2">
                                     {categoryList.map(cat => (
                                         <div key={cat.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-2xl group transition-all">
-                                            <div className="p-2 bg-white rounded-xl shadow-sm"><Icon name={cat.icon || 'tag'} size={16} className="text-emerald-600" /></div>
+                                            <div className="p-2 bg-white rounded-xl shadow-sm"><Icon name={cat.icon || 'tag'} size={16} className="text-theme-600" /></div>
                                             <input 
                                                 type="text" value={cat.name} 
                                                 onChange={(e) => {
@@ -338,14 +439,14 @@
                                     ))}
                                 </div>
 
-                                <div className="pt-4 border-t border-gray-100">
+                                <div className="pt-4 border-t border-gray-100 mt-4">
                                     <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest">新增分類</p>
                                     <div className="flex gap-2">
                                         <div className="flex-1 relative">
                                             <input 
                                                 type="text" placeholder="例: 母嬰用品" value={newCat.name} 
                                                 onChange={(e) => setNewCat({...newCat, name: e.target.value})}
-                                                className="w-full p-3 bg-gray-50 rounded-xl outline-none font-bold text-sm border-2 border-transparent focus:border-emerald-500"
+                                                className="w-full p-3 bg-gray-50 rounded-xl outline-none font-bold text-sm border-2 border-transparent focus:border-theme-500"
                                             />
                                         </div>
                                         <select 
@@ -372,7 +473,28 @@
                                         </button>
                                     </div>
                                 </div>
-                                <button onClick={() => setModals({...modals, catMgr: false})} className="mt-8 w-full py-4 text-emerald-600 font-black text-sm uppercase tracking-widest border-2 border-emerald-50 rounded-2xl">關閉設定</button>
+
+                                {/* 主題色彩選擇區 */}
+                                <div className="pt-4 mt-4 border-t border-gray-100">
+                                    <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest">主題色彩切換</p>
+                                    <div className="flex gap-2 overflow-x-auto pb-2 -mx-2 px-2">
+                                        {Object.entries(THEMES).map(([key, theme]) => (
+                                            <button
+                                                key={key}
+                                                onClick={async () => {
+                                                    setActiveTheme(key);
+                                                    await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config').update({ theme: key });
+                                                }}
+                                                className={`px-3 py-2 rounded-xl flex items-center gap-1.5 shrink-0 font-bold text-xs transition-all ${activeTheme === key ? 'bg-theme-600 text-white shadow-md' : 'bg-gray-50 text-gray-400 hover:bg-gray-100'}`}
+                                            >
+                                                <span>{theme.icon}</span>
+                                                <span>{theme.name}</span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <button onClick={() => setModals({...modals, catMgr: false})} className="mt-4 w-full py-4 text-theme-600 font-black text-sm uppercase tracking-widest border-2 border-theme-50 rounded-2xl">關閉設定</button>
                             </div>
                         </div>
                     )}
@@ -384,27 +506,55 @@
                         await ref.update({ supermarkets: updated });
                         setNewStore(''); setModals({...modals, shop:false});
                     }}>
-                        <input type="text" value={newStore} onChange={(e)=>setNewStore(e.target.value)} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-emerald-500" placeholder="超市名稱" autoFocus />
+                        <input type="text" value={newStore} onChange={(e)=>setNewStore(e.target.value)} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" placeholder="超市名稱" autoFocus />
                     </Modal>}
 
                     {modals.item && <Modal title="新增商品" icon="plus" onClose={()=>setModals({...modals, item:false})} onConfirm={addItem}>
                         <div className="space-y-4">
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品名稱</p><input type="text" placeholder="例: 益力多" value={newItem.name} onChange={(e)=>setNewItem({...newItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-emerald-500" /></div>
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品分類</p><select value={newItem.category} onChange={(e)=>setNewItem({...newItem, category:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-emerald-500 appearance-none">{categoryList.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">自定義標籤</p><input type="text" placeholder="例: 特價" value={newItem.tag} onChange={(e)=>setNewItem({...newItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-emerald-500" /></div>
-                            <label className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-emerald-100 bg-emerald-50/20 rounded-[2rem] cursor-pointer hover:bg-emerald-50 transition-all"><Icon name="camera" size={32} className="mb-2 text-emerald-600" /><span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest text-center">{newItem.imageUrl ? '✅ 照片已就緒' : '拍照或選取圖片'}</span><input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setNewItem({...newItem, imageUrl:url}))} /></label>
+                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品名稱</p><input type="text" placeholder="例: 益力多" value={newItem.name} onChange={(e)=>setNewItem({...newItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
+                            
+                            <div className="flex gap-2">
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">容量/數量</p><input type="number" placeholder="例: 500" value={newItem.unitValue} onChange={(e)=>setNewItem({...newItem, unitValue:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
+                                <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={newItem.unitType} onChange={(e)=>setNewItem({...newItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
+                            </div>
+                            
+                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品分類</p><select value={newItem.category} onChange={(e)=>setNewItem({...newItem, category:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none">{categoryList.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
+                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">自定義標籤</p><input type="text" placeholder="例: 特價" value={newItem.tag} onChange={(e)=>setNewItem({...newItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
+                            <label className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-theme-100 bg-theme-50 rounded-[2rem] cursor-pointer hover:bg-theme-100 transition-all"><Icon name="camera" size={32} className="mb-2 text-theme-600" /><span className="text-[10px] font-black text-theme-600 uppercase tracking-widest text-center">{newItem.imageUrl ? '✅ 照片已就緒' : '拍照或選取圖片'}</span><input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setNewItem({...newItem, imageUrl:url}))} /></label>
                         </div>
                     </Modal>}
 
                     {modals.edit && editingItem && <Modal title="編輯資料" icon="pencil" onClose={()=>setModals({...modals, edit:false})} onConfirm={async ()=>{
-                        await updateItem(editingItem.id, { name: editingItem.name, imageUrl: editingItem.imageUrl, tag: editingItem.tag || '' });
+                        await updateItem(editingItem.id, { 
+                            name: editingItem.name, 
+                            imageUrl: editingItem.imageUrl, 
+                            tag: editingItem.tag || '',
+                            unitValue: editingItem.unitValue || '',
+                            unitType: editingItem.unitType || 'ml'
+                        });
                         setModals({...modals, edit:false});
                     }}>
                         <div className="space-y-4">
-                            <input type="text" value={editingItem.name} onChange={(e)=>setEditingItem({...editingItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-emerald-700 border-2 border-emerald-100 shadow-inner" />
-                            <input type="text" value={editingItem.tag || ''} onChange={(e)=>setEditingItem({...editingItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-emerald-500 border-2 border-emerald-100 shadow-inner" placeholder="標籤內容" />
+                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品名稱</p><input type="text" value={editingItem.name} onChange={(e)=>setEditingItem({...editingItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner" /></div>
+                            
+                            <div className="flex gap-2">
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">容量/數量</p><input type="number" placeholder="例: 500" value={editingItem.unitValue || ''} onChange={(e)=>setEditingItem({...editingItem, unitValue:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner" /></div>
+                                <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={editingItem.unitType || 'ml'} onChange={(e)=>setEditingItem({...editingItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
+                            </div>
+                            
+                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤內容</p><input type="text" value={editingItem.tag || ''} onChange={(e)=>setEditingItem({...editingItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-500 border-2 border-theme-100 shadow-inner" placeholder="標籤內容" /></div>
                             <label className="flex items-center justify-center gap-3 w-full p-5 btn-gradient text-white rounded-2xl cursor-pointer font-black text-xs shadow-lg"><Icon name="upload" size={18} /> 更換圖片<input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setEditingItem({...editingItem, imageUrl: url}))} /></label>
                             {editingItem.imageUrl && <div className="w-24 h-24 mx-auto rounded-3xl overflow-hidden border mt-2"><img src={editingItem.imageUrl} className="w-full h-full object-cover" /></div>}
+                        </div>
+                    </Modal>}
+
+                    {itemToDelete && <Modal title="確認刪除" icon="trash" onClose={()=>setItemToDelete(null)} onConfirm={()=>{
+                        deleteItem(itemToDelete.id);
+                        setItemToDelete(null);
+                    }}>
+                        <div className="text-center py-4">
+                            <p className="text-gray-600 font-bold text-lg mb-2">確定要刪除「{itemToDelete.name}」嗎？</p>
+                            <p className="text-xs text-red-500 font-black">此動作無法復原！</p>
                         </div>
                     </Modal>}
                 </div>
@@ -416,7 +566,7 @@
                 <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 animate-in">
                     <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose}></div>
                     <div className="bg-white w-full rounded-[2.5rem] p-8 shadow-2xl relative z-10 max-w-sm animate-slide-up">
-                        <h3 className="text-xl font-black mb-6 italic tracking-tight uppercase flex items-center gap-3"><Icon name={icon} className="text-emerald-600" /> {title}</h3>
+                        <h3 className="text-xl font-black mb-6 italic tracking-tight uppercase flex items-center gap-3"><Icon name={icon} className="text-theme-600" /> {title}</h3>
                         {children}
                         <div className="flex gap-4 mt-8">
                             <button onClick={onClose} className="flex-1 py-4 text-gray-400 font-black">取消</button>
@@ -429,17 +579,17 @@
 
         function PriceRow({ label, color, bg, options, store, price, onStore, onPrice }) {
             return (
-                <div className="flex items-center gap-2">
-                    <span className={`text-[8px] font-black uppercase tracking-tighter ${color} ${bg} px-1.5 py-1 rounded-lg shrink-0`}>{label}</span>
-                    <div className="flex-1 relative">
-                        <select value={store || ''} onChange={(e)=>onStore(e.target.value)} className="w-full text-[10px] border-b border-gray-100 outline-none font-bold bg-transparent py-1 truncate focus:border-emerald-300 appearance-none">
+                <div className="flex items-center gap-2 mt-2">
+                    <span className={`text-[10px] font-black uppercase tracking-tighter ${color} ${bg} px-2 py-1 rounded-lg shrink-0 shadow-sm`}>{label}</span>
+                    <div className="flex-1 relative min-w-0">
+                        <select value={store || ''} onChange={(e)=>onStore(e.target.value)} className="w-full text-[13px] border-b-2 border-gray-100 outline-none font-black text-gray-700 bg-transparent py-1 truncate focus:border-theme-400 appearance-none cursor-pointer transition-colors">
                             <option value="">選擇標記</option>
                             {options.map(s => <option key={s} value={s}>{s}</option>)}
                         </select>
                     </div>
-                    <div className={`flex items-center font-black rounded-xl px-2 w-14 h-7 ${bg}`}>
-                        <span className={`text-[10px] ${color} mr-0.5`}>$</span>
-                        <input type="text" inputMode="decimal" placeholder="0" value={price || ''} onChange={(e)=>onPrice(e.target.value)} className={`w-full text-[10px] text-right outline-none bg-transparent font-black ${color}`} />
+                    <div className={`flex items-center font-black rounded-xl px-2 w-20 h-8 ${bg} shadow-sm border border-transparent focus-within:border-theme-200 transition-all shrink-0`}>
+                        <span className={`text-[12px] ${color} mr-1`}>$</span>
+                        <input type="text" inputMode="decimal" placeholder="0" value={price || ''} onChange={(e)=>onPrice(e.target.value)} className={`w-full text-[15px] text-right outline-none bg-transparent font-black ${color}`} />
                     </div>
                 </div>
             );
