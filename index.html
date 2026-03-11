@@ -4,10 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>米豪超市比價APP</title>
-    <!-- 引入核心庫 -->
-    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
-    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- 引入核心庫，並加上特定版本號與 crossorigin 以修復載入錯誤 -->
+    <script src="https://unpkg.com/react@18.2.0/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone@7.23.6/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     
     <!-- 設定 Tailwind 動態主題色 -->
@@ -388,7 +388,7 @@
                                             <div className="flex justify-between items-center">
                                                 <div className="min-w-0 flex-1">
                                                     <h3 className="font-black text-gray-800 text-[16px] truncate leading-tight cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>{item.name}</h3>
-                                                    {item.tag && <span className="inline-block mt-1 text-[8px] font-bold text-theme-500 bg-theme-50 px-1.5 py-0.5 rounded italic">#{item.tag}</span>}
+                                                    {item.tag && <span className="inline-block mt-1.5 text-[12px] font-black text-theme-600 bg-theme-100 px-2.5 py-0.5 rounded-lg italic tracking-wider shadow-sm">#{item.tag}</span>}
                                                 </div>
                                                 <div className="flex items-center gap-2 pl-2">
                                                     {(item.unitValue) && (
@@ -579,17 +579,16 @@
 
         function PriceRow({ label, color, bg, options, store, price, onStore, onPrice }) {
             return (
-                <div className="flex items-center gap-2 mt-2">
-                    <span className={`text-[10px] font-black uppercase tracking-tighter ${color} ${bg} px-2 py-1 rounded-lg shrink-0 shadow-sm`}>{label}</span>
+                <div className="flex items-center gap-2.5 mt-2">
                     <div className="flex-1 relative min-w-0">
-                        <select value={store || ''} onChange={(e)=>onStore(e.target.value)} className="w-full text-[13px] border-b-2 border-gray-100 outline-none font-black text-gray-700 bg-transparent py-1 truncate focus:border-theme-400 appearance-none cursor-pointer transition-colors">
+                        <select value={store || ''} onChange={(e)=>onStore(e.target.value)} className="w-full text-[15px] border-b-2 border-gray-200 outline-none font-black text-gray-800 bg-transparent py-1.5 truncate focus:border-theme-400 appearance-none cursor-pointer transition-colors">
                             <option value="">選擇標記</option>
                             {options.map(s => <option key={s} value={s}>{s}</option>)}
                         </select>
                     </div>
-                    <div className={`flex items-center font-black rounded-xl px-2 w-20 h-8 ${bg} shadow-sm border border-transparent focus-within:border-theme-200 transition-all shrink-0`}>
-                        <span className={`text-[12px] ${color} mr-1`}>$</span>
-                        <input type="text" inputMode="decimal" placeholder="0" value={price || ''} onChange={(e)=>onPrice(e.target.value)} className={`w-full text-[15px] text-right outline-none bg-transparent font-black ${color}`} />
+                    <div className={`flex items-center font-black rounded-xl px-2.5 w-[90px] h-10 ${bg} shadow-sm border border-transparent focus-within:border-theme-300 transition-all shrink-0`}>
+                        <span className={`text-[15px] ${color} mr-1`}>$</span>
+                        <input type="text" inputMode="decimal" placeholder="0" value={price || ''} onChange={(e)=>onPrice(e.target.value)} className={`w-full text-[16px] text-right outline-none bg-transparent font-black ${color}`} />
                     </div>
                 </div>
             );
