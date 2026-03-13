@@ -123,7 +123,9 @@
                 trash: <React.Fragment><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /><line x1="10" y1="11" x2="10" y2="17" /><line x1="14" y1="11" x2="14" y2="17" /></React.Fragment>,
                 coffee: <React.Fragment><path d="M18 8h1a4 4 0 0 1 0 8h-1" /><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z" /><line x1="6" y1="1" x2="6" y2="4" /><line x1="10" y1="1" x2="10" y2="4" /><line x1="14" y1="1" x2="14" y2="4" /></React.Fragment>,
                 cookie: <React.Fragment><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" /><path d="M8.5 8.5v.01" /><path d="M16 15.5v.01" /><path d="M12 12v.01" /><path d="M11 17v.01" /><path d="M7 14v.01" /></React.Fragment>,
-                x: <path d="M18 6L6 18M6 6l12 12" />
+                x: <path d="M18 6L6 18M6 6l12 12" />,
+                arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
+                arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />
             };
 
             return (
@@ -175,7 +177,7 @@
 
             const [modals, setModals] = useState({ shop: false, item: false, edit: false, catMgr: false });
             const [newStore, setNewStore] = useState('');
-            const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '', tag: '', unitValue: '', unitType: 'ml' });
+            const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '', tag: '原價', unitValue: '', unitType: 'ml', cheapestAt: '', cheapestPrice: '' });
             const [editingItem, setEditingItem] = useState(null);
             const [itemToDelete, setItemToDelete] = useState(null);
             
@@ -242,13 +244,24 @@
             const addItem = () => {
                 if (!newItem.name) return;
                 db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').add({ ...newItem, region: activeRegion });
-                setNewItem({name:'', category: categoryList[0]?.name || '', imageUrl:'', tag: '', unitValue: '', unitType: 'ml'});
+                setNewItem({name:'', category: categoryList[0]?.name || '', imageUrl:'', tag: '原價', unitValue: '', unitType: 'ml', cheapestAt: '', cheapestPrice: ''});
                 setModals({...modals, item: false});
             };
 
             const saveCategories = async (newList) => {
                 const ref = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config');
                 await ref.update({ categories: newList });
+            };
+
+            const moveCategory = async (index, direction) => {
+                if ((direction === -1 && index === 0) || (direction === 1 && index === categoryList.length - 1)) return;
+                const newList = [...categoryList];
+                const temp = newList[index];
+                newList[index] = newList[index + direction];
+                newList[index + direction] = temp;
+                
+                setCategoryList(newList);
+                await saveCategories(newList);
             };
 
             const handleImg = (e, cb) => {
@@ -380,15 +393,25 @@
                             <div className="space-y-4">
                                 {currentItems.map((item) => (
                                     <div key={item.id} className="bg-white p-4 rounded-[2rem] card-shadow flex gap-4 animate-slide-up relative">
-                                        <div className="w-20 h-20 rounded-2xl overflow-hidden shrink-0 shadow-sm relative group" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
-                                            {item.imageUrl ? <img src={item.imageUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center bg-gray-50 text-gray-200"><Icon name="image" size={24} /></div>}
-                                            <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all cursor-pointer"><Icon name="pencil" size={14} className="text-white" /></div>
+                                        
+                                        {/* --- 左側：照片與標籤 --- */}
+                                        <div className="flex flex-col items-center gap-2 shrink-0">
+                                            <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-sm relative group cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
+                                                {item.imageUrl ? <img src={item.imageUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center bg-gray-50 text-gray-200"><Icon name="image" size={24} /></div>}
+                                                <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all"><Icon name="pencil" size={14} className="text-white" /></div>
+                                            </div>
+                                            {item.tag && (
+                                                <span className={`w-full text-center inline-block text-[11px] font-black px-1 py-0.5 rounded-lg italic tracking-widest shadow-sm ${item.tag === '特價' ? 'text-red-600 bg-red-100' : 'text-theme-600 bg-theme-100'}`}>
+                                                    #{item.tag}
+                                                </span>
+                                            )}
                                         </div>
+
+                                        {/* --- 右側：商品資訊與價格 --- */}
                                         <div className="flex-1 min-w-0 flex flex-col justify-between py-1">
                                             <div className="flex justify-between items-center">
                                                 <div className="min-w-0 flex-1">
                                                     <h3 className="font-black text-gray-800 text-[16px] truncate leading-tight cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>{item.name}</h3>
-                                                    {item.tag && <span className="inline-block mt-1.5 text-[12px] font-black text-theme-600 bg-theme-100 px-2.5 py-0.5 rounded-lg italic tracking-wider shadow-sm">#{item.tag}</span>}
                                                 </div>
                                                 <div className="flex items-center gap-2 pl-2">
                                                     {(item.unitValue) && (
@@ -403,6 +426,7 @@
                                                 <PriceRow label="最平" color="text-theme-600" bg="bg-theme-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
                                             </div>
                                         </div>
+
                                     </div>
                                 ))}
                             </div>
@@ -418,8 +442,8 @@
                                 </h3>
                                 
                                 <div className="overflow-y-auto flex-1 space-y-3 pr-2">
-                                    {categoryList.map(cat => (
-                                        <div key={cat.id} className="flex items-center gap-3 p-3 bg-gray-50 rounded-2xl group transition-all">
+                                    {categoryList.map((cat, index) => (
+                                        <div key={cat.id} className="flex items-center gap-2 p-3 bg-gray-50 rounded-2xl group transition-all">
                                             <div className="p-2 bg-white rounded-xl shadow-sm"><Icon name={cat.icon || 'tag'} size={16} className="text-theme-600" /></div>
                                             <input 
                                                 type="text" value={cat.name} 
@@ -428,13 +452,29 @@
                                                     setCategoryList(newList);
                                                 }}
                                                 onBlur={() => saveCategories(categoryList)}
-                                                className="flex-1 bg-transparent font-black text-sm outline-none" 
+                                                className="flex-1 bg-transparent font-black text-sm outline-none min-w-0" 
                                             />
-                                            <button onClick={() => {
-                                                const newList = categoryList.filter(c => c.id !== cat.id);
-                                                setCategoryList(newList);
-                                                saveCategories(newList);
-                                            }} className="p-1 text-gray-300 hover:text-red-500"><Icon name="trash" size={14} /></button>
+                                            <div className="flex items-center gap-0.5 shrink-0">
+                                                <button onClick={() => moveCategory(index, -1)} disabled={index === 0} className={`p-1.5 rounded-lg transition-all ${index === 0 ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-theme-600 hover:bg-theme-100 active:scale-90'}`}>
+                                                    <Icon name="arrowUp" size={14} />
+                                                </button>
+                                                <button onClick={() => moveCategory(index, 1)} disabled={index === categoryList.length - 1} className={`p-1.5 rounded-lg transition-all ${index === categoryList.length - 1 ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-theme-600 hover:bg-theme-100 active:scale-90'}`}>
+                                                    <Icon name="arrowDown" size={14} />
+                                                </button>
+                                                <div className="w-px h-4 bg-gray-200 mx-1"></div>
+                                                <button onClick={() => {
+                                                    if(confirm(`確定刪除「${cat.name}」分類嗎？`)){
+                                                        const newList = categoryList.filter(c => c.id !== cat.id);
+                                                        setCategoryList(newList);
+                                                        saveCategories(newList);
+                                                        if (activeCategory === cat.name && newList.length > 0) {
+                                                            setActiveCategory(newList[0].name);
+                                                        }
+                                                    }
+                                                }} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-90">
+                                                    <Icon name="trash" size={14} />
+                                                </button>
+                                            </div>
                                         </div>
                                     ))}
                                 </div>
@@ -510,17 +550,24 @@
                     </Modal>}
 
                     {modals.item && <Modal title="新增商品" icon="plus" onClose={()=>setModals({...modals, item:false})} onConfirm={addItem}>
-                        <div className="space-y-4">
+                        <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
                             <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品名稱</p><input type="text" placeholder="例: 益力多" value={newItem.name} onChange={(e)=>setNewItem({...newItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
                             
                             <div className="flex gap-2">
                                 <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">容量/數量</p><input type="number" placeholder="例: 500" value={newItem.unitValue} onChange={(e)=>setNewItem({...newItem, unitValue:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
-                                <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={newItem.unitType} onChange={(e)=>setNewItem({...newItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
+                                <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={newItem.unitType} onChange={(e)=>setNewItem({...newItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
                             </div>
                             
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品分類</p><select value={newItem.category} onChange={(e)=>setNewItem({...newItem, category:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none">{categoryList.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">自定義標籤</p><input type="text" placeholder="例: 特價" value={newItem.tag} onChange={(e)=>setNewItem({...newItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
-                            <label className="flex flex-col items-center justify-center p-8 border-2 border-dashed border-theme-100 bg-theme-50 rounded-[2rem] cursor-pointer hover:bg-theme-100 transition-all"><Icon name="camera" size={32} className="mb-2 text-theme-600" /><span className="text-[10px] font-black text-theme-600 uppercase tracking-widest text-center">{newItem.imageUrl ? '✅ 照片已就緒' : '拍照或選取圖片'}</span><input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setNewItem({...newItem, imageUrl:url}))} /></label>
+                            <div className="flex gap-2">
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">選擇超市</p><select value={newItem.cheapestAt || ''} onChange={(e)=>setNewItem({...newItem, cheapestAt:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none"><option value="">選擇超市</option>{currentSMs.map(s => <option key={s} value={s}>{s}</option>)}</select></div>
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">價錢 ($)</p><input type="text" inputMode="decimal" placeholder="0" value={newItem.cheapestPrice || ''} onChange={(e)=>setNewItem({...newItem, cheapestPrice:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
+                            </div>
+
+                            <div className="flex gap-2">
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品分類</p><select value={newItem.category} onChange={(e)=>setNewItem({...newItem, category:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none">{categoryList.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤設定</p><select value={newItem.tag || '原價'} onChange={(e)=>setNewItem({...newItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none"><option value="原價">原價</option><option value="特價">特價</option></select></div>
+                            </div>
+                            <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-theme-100 bg-theme-50 rounded-[2rem] cursor-pointer hover:bg-theme-100 transition-all"><Icon name="camera" size={32} className="mb-2 text-theme-600" /><span className="text-[10px] font-black text-theme-600 uppercase tracking-widest text-center">{newItem.imageUrl ? '✅ 照片已就緒' : '拍照或選取圖片'}</span><input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setNewItem({...newItem, imageUrl:url}))} /></label>
                         </div>
                     </Modal>}
 
@@ -528,7 +575,7 @@
                         await updateItem(editingItem.id, { 
                             name: editingItem.name, 
                             imageUrl: editingItem.imageUrl, 
-                            tag: editingItem.tag || '',
+                            tag: editingItem.tag || '原價',
                             unitValue: editingItem.unitValue || '',
                             unitType: editingItem.unitType || 'ml'
                         });
@@ -539,10 +586,10 @@
                             
                             <div className="flex gap-2">
                                 <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">容量/數量</p><input type="number" placeholder="例: 500" value={editingItem.unitValue || ''} onChange={(e)=>setEditingItem({...editingItem, unitValue:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner" /></div>
-                                <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={editingItem.unitType || 'ml'} onChange={(e)=>setEditingItem({...editingItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
+                                <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={editingItem.unitType || 'ml'} onChange={(e)=>setEditingItem({...editingItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner appearance-none"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
                             </div>
                             
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤內容</p><input type="text" value={editingItem.tag || ''} onChange={(e)=>setEditingItem({...editingItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-500 border-2 border-theme-100 shadow-inner" placeholder="標籤內容" /></div>
+                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤設定</p><select value={editingItem.tag || '原價'} onChange={(e)=>setEditingItem({...editingItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-500 border-2 border-theme-100 shadow-inner appearance-none"><option value="原價">原價</option><option value="特價">特價</option></select></div>
                             <label className="flex items-center justify-center gap-3 w-full p-5 btn-gradient text-white rounded-2xl cursor-pointer font-black text-xs shadow-lg"><Icon name="upload" size={18} /> 更換圖片<input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setEditingItem({...editingItem, imageUrl: url}))} /></label>
                             {editingItem.imageUrl && <div className="w-24 h-24 mx-auto rounded-3xl overflow-hidden border mt-2"><img src={editingItem.imageUrl} className="w-full h-full object-cover" /></div>}
                         </div>
