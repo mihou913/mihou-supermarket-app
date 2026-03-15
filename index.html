@@ -401,8 +401,8 @@
                                     <div key={item.id} className="bg-white p-4 rounded-[2rem] card-shadow flex gap-4 animate-slide-up relative">
                                         
                                         {/* --- 左側：照片與標籤 --- */}
-                                        <div className="flex flex-col items-center gap-2 shrink-0">
-                                            <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-sm relative group cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
+                                        <div className="flex flex-col items-center gap-2 shrink-0 w-20">
+                                            <div className="w-20 h-20 rounded-2xl overflow-hidden shadow-sm relative group cursor-pointer shrink-0" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
                                                 {item.imageUrl ? <img src={item.imageUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center bg-gray-50 text-gray-200"><Icon name="image" size={24} /></div>}
                                                 <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-all"><Icon name="pencil" size={14} className="text-white" /></div>
                                             </div>
@@ -414,24 +414,30 @@
                                         </div>
 
                                         {/* --- 右側：商品資訊與價格 --- */}
-                                        <div className="flex-1 min-w-0 flex flex-col justify-between py-1">
-                                            <div className="flex justify-between items-center">
-                                                <div className="min-w-0 flex-1">
-                                                    <h3 className="font-black text-gray-800 text-[16px] truncate leading-tight cursor-pointer" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>{item.name}</h3>
-                                                </div>
-                                                <div className="flex items-center gap-2 pl-2">
+                                        <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                                            <div className="flex justify-between items-start gap-2">
+                                                {/* 加入 items-center 與 text-center 讓文字向右移並置中 */}
+                                                <div className="min-w-0 flex-1 flex flex-col items-center justify-center min-h-[50px] px-1">
+                                                    <h3 className="font-black text-gray-800 text-[16px] leading-snug cursor-pointer break-words text-center" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
+                                                        {item.name}
+                                                    </h3>
                                                     {(item.unitValue) && (
-                                                        <span className="text-[14px] font-black text-red-600 bg-red-50 border border-red-100 px-2.5 py-1 rounded-xl shrink-0 shadow-sm">
-                                                            {item.unitValue}<span className="text-[10px] ml-0.5 text-red-400">{item.unitType}</span>
-                                                        </span>
+                                                        <div className="mt-1.5 text-center">
+                                                            <span className="inline-block text-[13px] font-black text-red-600 bg-red-50 border border-red-100 px-2.5 py-1 rounded-xl shadow-sm">
+                                                                {item.unitValue}<span className="text-[10px] ml-0.5 text-red-400">{item.unitType}</span>
+                                                            </span>
+                                                        </div>
                                                     )}
-                                                    <button onClick={() => setItemToDelete(item)} className="text-black hover:text-red-600 transition-colors shrink-0 p-2 -mr-2"><Icon name="x" size={20} /></button>
                                                 </div>
+                                                <button onClick={() => setItemToDelete(item)} className="text-gray-300 hover:text-red-500 transition-colors p-1.5 -mt-1 -mr-2 rounded-full active:scale-90 shrink-0">
+                                                    <Icon name="x" size={20} />
+                                                </button>
                                             </div>
-                                            <div className="mt-2 space-y-2">
+                                            <div className="mt-2.5">
                                                 <PriceRow color="text-theme-600" bg="bg-theme-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
                                             </div>
                                         </div>
+                                        
                                     </div>
                                 ))}
                             </div>
@@ -636,13 +642,14 @@
 
         function PriceRow({ color, bg, options, store, price, onStore, onPrice }) {
             return (
-                <div className="flex items-center gap-2.5 mt-2">
+                <div className="flex items-center gap-3 w-full">
                     <div className="flex-1 relative min-w-0">
                         <select value={store || ''} onChange={(e)=>onStore(e.target.value)} className="w-full text-[15px] border-b-2 border-gray-200 outline-none font-black text-gray-800 bg-transparent py-1.5 truncate focus:border-theme-400 appearance-none cursor-pointer transition-colors">
                             <option value="">選擇標記</option>
                             {options.map(s => <option key={s} value={s}>{s}</option>)}
                         </select>
                     </div>
+                    
                     <div className={`flex items-center font-black rounded-xl px-2.5 w-[90px] h-10 ${bg} shadow-sm border border-transparent focus-within:border-theme-300 transition-all shrink-0`}>
                         <span className={`text-[15px] ${color} mr-1`}>$</span>
                         <input type="text" inputMode="decimal" placeholder="0" value={price || ''} onChange={(e)=>onPrice(e.target.value)} className={`w-full text-[16px] text-right outline-none bg-transparent font-black ${color}`} />
