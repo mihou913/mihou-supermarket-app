@@ -4,10 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>米豪超市比價APP</title>
-    <!-- 引入核心庫，並加上特定版本號與 crossorigin 以修復載入錯誤 -->
-    <script src="https://unpkg.com/react@18.2.0/umd/react.production.min.js" crossorigin></script>
-    <script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js" crossorigin></script>
-    <script src="https://unpkg.com/@babel/standalone@7.23.6/babel.min.js"></script>
+    <!-- 引入核心庫，使用穩定的 cdnjs 來源 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.6/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     
     <!-- 設定 Tailwind 動態主題色 -->
@@ -148,6 +148,10 @@
         if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
         const auth = firebase.auth();
         const db = firebase.firestore();
+        
+        // 解決某些網路環境(如 Canvas 預覽或特定 Wi-Fi) 下 WebSocket 無法連線導致的 Timeout 錯誤
+        db.settings({ experimentalForceLongPolling: true });
+        
         const appId = "mihou-supermarket-app";
 
         // 主題色票庫
@@ -173,7 +177,7 @@
             const [supermarketsMap, setSupermarketsMap] = useState({'澳門': [], '中國內地': []});
             const [activeCategory, setActiveCategory] = useState('飲料');
             const [activeRegion, setActiveRegion] = useState('澳門');
-            const [activeTheme, setActiveTheme] = useState('emerald'); // 當前主題狀態
+            const [activeTheme, setActiveTheme] = useState('emerald');
 
             const [modals, setModals] = useState({ shop: false, item: false, edit: false, catMgr: false });
             const [newStore, setNewStore] = useState('');
@@ -200,7 +204,7 @@
                             const rawCats = data.categories || ['熱門推薦', '飲料', '零食', '日用品', '生鮮水果'];
                             const formattedCats = rawCats.map(c => typeof c === 'string' ? { id: c, name: c, icon: c === '熱門推薦' ? 'sparkles' : 'tag' } : c);
                             setCategoryList(formattedCats);
-                            if (data.theme) setActiveTheme(data.theme); // 讀取雲端主題
+                            if (data.theme) setActiveTheme(data.theme);
                         } else {
                             snap.ref.set({
                                 supermarkets: {
@@ -223,12 +227,14 @@
                     .onSnapshot(snap => {
                         setItems(snap.docs.map(d => ({ id: d.id, ...d.data() })));
                         setLoading(false);
-                    }, err => { setLoading(false); });
+                    }, err => { 
+                        console.error("Firestore Error:", err);
+                        setLoading(false); 
+                    });
 
                 return () => { unsubSettings(); unsubItems(); };
             }, [user]);
 
-            // 動態切換 CSS 變數來實現主題更換
             useEffect(() => {
                 const root = document.documentElement;
                 const colors = THEMES[activeTheme] || THEMES.emerald;
@@ -423,10 +429,9 @@
                                                 </div>
                                             </div>
                                             <div className="mt-2 space-y-2">
-                                                <PriceRow label="最平" color="text-theme-600" bg="bg-theme-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
+                                                <PriceRow color="text-theme-600" bg="bg-theme-50" options={currentSMs} store={item.cheapestAt} price={item.cheapestPrice} onStore={(v)=>updateItem(item.id,{cheapestAt:v})} onPrice={(v)=>updateItem(item.id,{cheapestPrice:v})} />
                                             </div>
                                         </div>
-
                                     </div>
                                 ))}
                             </div>
@@ -577,7 +582,8 @@
                             imageUrl: editingItem.imageUrl, 
                             tag: editingItem.tag || '原價',
                             unitValue: editingItem.unitValue || '',
-                            unitType: editingItem.unitType || 'ml'
+                            unitType: editingItem.unitType || 'ml',
+                            category: editingItem.category || categoryList[0]?.name
                         });
                         setModals({...modals, edit:false});
                     }}>
@@ -589,7 +595,11 @@
                                 <div className="w-[85px] shrink-0"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">單位</p><select value={editingItem.unitType || 'ml'} onChange={(e)=>setEditingItem({...editingItem, unitType:e.target.value})} className="w-full p-4 px-2 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner appearance-none"><option value="ml">ml</option><option value="L">L</option><option value="g">g</option><option value="kg">kg</option><option value="件">件</option><option value="包">包</option><option value="罐">罐</option><option value="支">支</option><option value="盒">盒</option><option value="排">排</option><option value="條">條</option><option value="個">個</option><option value="磅">磅</option><option value="oz">oz</option></select></div>
                             </div>
                             
-                            <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤設定</p><select value={editingItem.tag || '原價'} onChange={(e)=>setEditingItem({...editingItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-500 border-2 border-theme-100 shadow-inner appearance-none"><option value="原價">原價</option><option value="特價">特價</option></select></div>
+                            <div className="flex gap-2">
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品分類</p><select value={editingItem.category || ''} onChange={(e)=>setEditingItem({...editingItem, category:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-700 border-2 border-theme-100 shadow-inner appearance-none">{categoryList.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
+                                <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤設定</p><select value={editingItem.tag || '原價'} onChange={(e)=>setEditingItem({...editingItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-black text-theme-500 border-2 border-theme-100 shadow-inner appearance-none"><option value="原價">原價</option><option value="特價">特價</option></select></div>
+                            </div>
+                            
                             <label className="flex items-center justify-center gap-3 w-full p-5 btn-gradient text-white rounded-2xl cursor-pointer font-black text-xs shadow-lg"><Icon name="upload" size={18} /> 更換圖片<input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setEditingItem({...editingItem, imageUrl: url}))} /></label>
                             {editingItem.imageUrl && <div className="w-24 h-24 mx-auto rounded-3xl overflow-hidden border mt-2"><img src={editingItem.imageUrl} className="w-full h-full object-cover" /></div>}
                         </div>
@@ -624,7 +634,7 @@
             );
         }
 
-        function PriceRow({ label, color, bg, options, store, price, onStore, onPrice }) {
+        function PriceRow({ color, bg, options, store, price, onStore, onPrice }) {
             return (
                 <div className="flex items-center gap-2.5 mt-2">
                     <div className="flex-1 relative min-w-0">
