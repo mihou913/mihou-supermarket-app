@@ -125,7 +125,8 @@
                 cookie: <React.Fragment><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5" /><path d="M8.5 8.5v.01" /><path d="M16 15.5v.01" /><path d="M12 12v.01" /><path d="M11 17v.01" /><path d="M7 14v.01" /></React.Fragment>,
                 x: <path d="M18 6L6 18M6 6l12 12" />,
                 arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
-                arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />
+                arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
+                download: <React.Fragment><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></React.Fragment>
             };
 
             return (
@@ -184,6 +185,7 @@
             const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '', tag: '原價', unitValue: '', unitType: 'ml', cheapestAt: '', cheapestPrice: '' });
             const [editingItem, setEditingItem] = useState(null);
             const [itemToDelete, setItemToDelete] = useState(null);
+            const [viewingImage, setViewingImage] = useState(null);
             
             const [newCat, setNewCat] = useState({ name: '', icon: 'tag' });
             const [isSearchActive, setIsSearchActive] = useState(false);
@@ -607,7 +609,17 @@
                             </div>
                             
                             <label className="flex items-center justify-center gap-3 w-full p-5 btn-gradient text-white rounded-2xl cursor-pointer font-black text-xs shadow-lg"><Icon name="upload" size={18} /> 更換圖片<input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setEditingItem({...editingItem, imageUrl: url}))} /></label>
-                            {editingItem.imageUrl && <div className="w-24 h-24 mx-auto rounded-3xl overflow-hidden border mt-2"><img src={editingItem.imageUrl} className="w-full h-full object-cover" /></div>}
+                            {editingItem.imageUrl && (
+                                <div className="text-center mt-3">
+                                    <p className="text-[10px] text-gray-400 font-bold mb-2 tracking-widest">點擊圖片可放大並保存</p>
+                                    <div 
+                                        className="w-24 h-24 mx-auto rounded-3xl overflow-hidden border shadow-sm cursor-pointer hover:scale-105 transition-transform"
+                                        onClick={() => setViewingImage({ url: editingItem.imageUrl, name: editingItem.name })}
+                                    >
+                                        <img src={editingItem.imageUrl} className="w-full h-full object-cover" />
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </Modal>}
 
@@ -620,6 +632,32 @@
                             <p className="text-xs text-red-500 font-black">此動作無法復原！</p>
                         </div>
                     </Modal>}
+
+                    {/* 圖片放大預覽與保存視窗 */}
+                    {viewingImage && (
+                        <div className="fixed inset-0 z-[200] flex flex-col items-center justify-center bg-black/90 backdrop-blur-sm animate-in" onClick={() => setViewingImage(null)}>
+                            <button className="absolute top-6 right-6 p-3 bg-white/10 rounded-full text-white hover:bg-white/20 active:scale-90 transition-all" onClick={() => setViewingImage(null)}>
+                                <Icon name="x" size={20} />
+                            </button>
+                            <img src={viewingImage.url} className="max-w-[90%] max-h-[60vh] object-contain rounded-2xl shadow-2xl" onClick={(e) => e.stopPropagation()} />
+                            <button 
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    const a = document.createElement('a');
+                                    a.href = viewingImage.url;
+                                    a.download = `${viewingImage.name || '商品圖片'}.jpg`;
+                                    document.body.appendChild(a);
+                                    a.click();
+                                    document.body.removeChild(a);
+                                }}
+                                className="mt-8 flex items-center gap-3 px-8 py-4 bg-white/20 text-white rounded-full font-black text-sm tracking-widest shadow-lg hover:bg-white/30 active:scale-95 transition-all"
+                            >
+                                <Icon name="download" size={18} />
+                                下載保存至手機
+                            </button>
+                            <p className="text-white/50 text-[10px] mt-4 font-bold tracking-widest">小提示：也可長按圖片儲存</p>
+                        </div>
+                    )}
                 </div>
             );
         }
