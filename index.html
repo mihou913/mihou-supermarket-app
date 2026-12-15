@@ -126,7 +126,8 @@
                 x: <path d="M18 6L6 18M6 6l12 12" />,
                 arrowUp: <path d="M12 19V5M5 12l7-7 7 7" />,
                 arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
-                download: <React.Fragment><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></React.Fragment>
+                download: <React.Fragment><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></React.Fragment>,
+                key: <React.Fragment><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" /></React.Fragment>
             };
 
             return (
@@ -150,7 +151,7 @@
         const auth = firebase.auth();
         const db = firebase.firestore();
         
-        // 解決某些網路環境(如 Canvas 預覽或特定 Wi-Fi) 下 WebSocket 無法連線導致的 Timeout 錯誤
+        // 解決某些網路環境下 WebSocket 無法連線導致的 Timeout 錯誤
         db.settings({ experimentalForceLongPolling: true });
         
         const appId = "mihou-supermarket-app";
@@ -186,6 +187,11 @@
             const [editingItem, setEditingItem] = useState(null);
             const [itemToDelete, setItemToDelete] = useState(null);
             const [viewingImage, setViewingImage] = useState(null);
+
+            // AI 掃描狀態與本機儲存的 Gemini API Key
+            const [geminiApiKey, setGeminiApiKey] = useState(() => localStorage.getItem('mihou_gemini_api_key') || '');
+            const [isScanning, setIsScanning] = useState(false);
+            const [scanStatus, setScanStatus] = useState(null);
             
             const [newCat, setNewCat] = useState({ name: '', icon: 'tag' });
             const [isSearchActive, setIsSearchActive] = useState(false);
@@ -247,6 +253,11 @@
                 });
             }, [activeTheme]);
 
+            const handleApiKeyChange = (val) => {
+                setGeminiApiKey(val);
+                localStorage.setItem('mihou_gemini_api_key', val.trim());
+            };
+
             const updateItem = (id, data) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).update(data);
             const deleteItem = (id) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).delete();
             const addItem = () => {
@@ -291,6 +302,105 @@
                     img.src = ev.target.result;
                 };
                 r.readAsDataURL(f);
+            };
+
+            // AI 拍照自動掃描辨識商品資訊 (使用 Gemini API)
+            const scanProductWithAI = async (dataUrl) => {
+                const apiKey = geminiApiKey.trim();
+                setIsScanning(true);
+                setScanStatus({ type: 'info', text: '✨ AI 正在掃描辨識商品資料...' });
+
+                try {
+                    const base64Data = dataUrl.split(',')[1];
+                    const availableCategories = categoryList.map(c => c.name).join('、');
+                    const validUnits = ['ml', 'L', 'g', 'kg', '件', '包', '罐', '支', '盒', '排', '條', '個', '磅', 'oz'];
+
+                    const prompt = `你是一個超市比價助手。請仔細觀察這張商品照片（可能包含商品包裝或超市價錢牌），提取以下資訊並以 JSON 格式回傳：
+1. 商品名稱（繁體中文，簡潔明瞭，例如「康師傅冰紅茶」、「維他奶原味」）
+2. 容量或數量數字（例如 500、1.5、6；看不出請留空字串）
+3. 單位（必須從以下清單擇一：${validUnits.join(', ')}；若不確定請填「個」）
+4. 價格（若照片中看得到價錢牌或標價，請提取純數字例如 12.5；沒看到價格請留空字串）
+5. 分類（請從以下現有分類中挑選最適合的一個：${availableCategories}）
+6. 標籤（若照片中有特價、促銷、減價、買一送一等字樣請填「特價」，否則填「原價」）`;
+
+                    const payload = {
+                        contents: [{
+                            role: "user",
+                            parts: [
+                                { text: prompt },
+                                { inlineData: { mimeType: "image/jpeg", data: base64Data } }
+                            ]
+                        }],
+                        generationConfig: {
+                            responseMimeType: "application/json",
+                            responseSchema: {
+                                type: "OBJECT",
+                                properties: {
+                                    name: { type: "STRING" },
+                                    unitValue: { type: "STRING" },
+                                    unitType: { type: "STRING" },
+                                    cheapestPrice: { type: "STRING" },
+                                    category: { type: "STRING" },
+                                    tag: { type: "STRING" }
+                                },
+                                required: ["name", "unitValue", "unitType", "cheapestPrice", "category", "tag"]
+                            }
+                        }
+                    };
+
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
+
+                    let result = null;
+                    const delays = [1000, 2000];
+                    for (let attempt = 0; attempt <= delays.length; attempt++) {
+                        try {
+                            const response = await fetch(apiUrl, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                            if (!response.ok) {
+                                if ((response.status === 400 || response.status === 403) && !apiKey) {
+                                    throw new Error('NO_API_KEY');
+                                }
+                                throw new Error(`HTTP ${response.status}`);
+                            }
+                            result = await response.json();
+                            break;
+                        } catch (err) {
+                            if (err.message === 'NO_API_KEY' || attempt === delays.length) throw err;
+                            await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+                        }
+                    }
+
+                    const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!text) throw new Error('無法解析辨識結果');
+
+                    const parsed = JSON.parse(text);
+                    const matchedCategory = categoryList.some(c => c.name === parsed.category) ? parsed.category : null;
+                    const matchedUnit = validUnits.includes(parsed.unitType) ? parsed.unitType : 'ml';
+                    const matchedTag = parsed.tag === '特價' ? '特價' : '原價';
+
+                    setNewItem(prev => ({
+                        ...prev,
+                        name: parsed.name || prev.name,
+                        unitValue: parsed.unitValue ? String(parsed.unitValue).replace(/[^\d.]/g, '') : prev.unitValue,
+                        unitType: parsed.unitValue ? matchedUnit : prev.unitType,
+                        cheapestPrice: parsed.cheapestPrice ? String(parsed.cheapestPrice).replace(/[^\d.]/g, '') : prev.cheapestPrice,
+                        category: matchedCategory || prev.category,
+                        tag: matchedTag
+                    }));
+
+                    setScanStatus({ type: 'success', text: '✨ AI 辨識完成！已自動填入資料，請確認內容。' });
+                } catch (err) {
+                    if (err.message === 'NO_API_KEY') {
+                        setScanStatus({ type: 'error', text: '請先點擊左下角「⚙️ 設定」填入你的 Gemini API Key 才能啟用 AI 掃描喔！' });
+                    } else {
+                        setScanStatus({ type: 'error', text: '辨識失敗，請檢查設定裡的 API Key 是否正確，或手動填寫。' });
+                    }
+                } finally {
+                    setIsScanning(false);
+                }
             };
 
             if (loading) return (
@@ -418,7 +528,6 @@
                                         {/* --- 右側：商品資訊與價格 --- */}
                                         <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
                                             <div className="flex justify-between items-start gap-2">
-                                                {/* 加入 items-center 與 text-center 讓文字向右移並置中 */}
                                                 <div className="min-w-0 flex-1 flex flex-col items-center justify-center min-h-[50px] px-1">
                                                     <h3 className="font-black text-gray-800 text-[16px] leading-snug cursor-pointer break-words text-center" onClick={() => { setEditingItem(item); setModals({...modals, edit: true}); }}>
                                                         {item.name}
@@ -449,105 +558,126 @@
                     {modals.catMgr && (
                         <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 animate-in">
                             <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setModals({...modals, catMgr: false})}></div>
-                            <div className="bg-white w-full rounded-[2.5rem] p-8 shadow-2xl relative z-10 max-sm flex flex-col max-h-[80vh]">
-                                <h3 className="text-xl font-black mb-6 italic tracking-tight uppercase flex items-center gap-3">
+                            <div className="bg-white w-full rounded-[2.5rem] p-8 shadow-2xl relative z-10 max-w-sm flex flex-col max-h-[85vh]">
+                                <h3 className="text-xl font-black mb-4 italic tracking-tight uppercase flex items-center gap-3 shrink-0">
                                     <Icon name="settings" className="text-theme-600" /> 設定與管理
                                 </h3>
                                 
-                                <div className="overflow-y-auto flex-1 space-y-3 pr-2">
-                                    {categoryList.map((cat, index) => (
-                                        <div key={cat.id} className="flex items-center gap-2 p-3 bg-gray-50 rounded-2xl group transition-all">
-                                            <div className="p-2 bg-white rounded-xl shadow-sm"><Icon name={cat.icon || 'tag'} size={16} className="text-theme-600" /></div>
-                                            <input 
-                                                type="text" value={cat.name} 
-                                                onChange={(e) => {
-                                                    const newList = categoryList.map(c => c.id === cat.id ? {...c, name: e.target.value} : c);
-                                                    setCategoryList(newList);
-                                                }}
-                                                onBlur={() => saveCategories(categoryList)}
-                                                className="flex-1 bg-transparent font-black text-sm outline-none min-w-0" 
-                                            />
-                                            <div className="flex items-center gap-0.5 shrink-0">
-                                                <button onClick={() => moveCategory(index, -1)} disabled={index === 0} className={`p-1.5 rounded-lg transition-all ${index === 0 ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-theme-600 hover:bg-theme-100 active:scale-90'}`}>
-                                                    <Icon name="arrowUp" size={14} />
-                                                </button>
-                                                <button onClick={() => moveCategory(index, 1)} disabled={index === categoryList.length - 1} className={`p-1.5 rounded-lg transition-all ${index === categoryList.length - 1 ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-theme-600 hover:bg-theme-100 active:scale-90'}`}>
-                                                    <Icon name="arrowDown" size={14} />
-                                                </button>
-                                                <div className="w-px h-4 bg-gray-200 mx-1"></div>
-                                                <button onClick={() => {
-                                                    if(confirm(`確定刪除「${cat.name}」分類嗎？`)){
-                                                        const newList = categoryList.filter(c => c.id !== cat.id);
+                                <div className="overflow-y-auto flex-1 space-y-4 pr-1">
+                                    {/* 分類列表 */}
+                                    <div className="space-y-2.5">
+                                        {categoryList.map((cat, index) => (
+                                            <div key={cat.id} className="flex items-center gap-2 p-3 bg-gray-50 rounded-2xl group transition-all">
+                                                <div className="p-2 bg-white rounded-xl shadow-sm"><Icon name={cat.icon || 'tag'} size={16} className="text-theme-600" /></div>
+                                                <input 
+                                                    type="text" value={cat.name} 
+                                                    onChange={(e) => {
+                                                        const newList = categoryList.map(c => c.id === cat.id ? {...c, name: e.target.value} : c);
                                                         setCategoryList(newList);
-                                                        saveCategories(newList);
-                                                        if (activeCategory === cat.name && newList.length > 0) {
-                                                            setActiveCategory(newList[0].name);
+                                                    }}
+                                                    onBlur={() => saveCategories(categoryList)}
+                                                    className="flex-1 bg-transparent font-black text-sm outline-none min-w-0" 
+                                                />
+                                                <div className="flex items-center gap-0.5 shrink-0">
+                                                    <button onClick={() => moveCategory(index, -1)} disabled={index === 0} className={`p-1.5 rounded-lg transition-all ${index === 0 ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-theme-600 hover:bg-theme-100 active:scale-90'}`}>
+                                                        <Icon name="arrowUp" size={14} />
+                                                    </button>
+                                                    <button onClick={() => moveCategory(index, 1)} disabled={index === categoryList.length - 1} className={`p-1.5 rounded-lg transition-all ${index === categoryList.length - 1 ? 'text-gray-200 cursor-not-allowed' : 'text-gray-400 hover:text-theme-600 hover:bg-theme-100 active:scale-90'}`}>
+                                                        <Icon name="arrowDown" size={14} />
+                                                    </button>
+                                                    <div className="w-px h-4 bg-gray-200 mx-1"></div>
+                                                    <button onClick={() => {
+                                                        if(confirm(`確定刪除「${cat.name}」分類嗎？`)){
+                                                            const newList = categoryList.filter(c => c.id !== cat.id);
+                                                            setCategoryList(newList);
+                                                            saveCategories(newList);
+                                                            if (activeCategory === cat.name && newList.length > 0) {
+                                                                setActiveCategory(newList[0].name);
+                                                            }
                                                         }
-                                                    }
-                                                }} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-90">
-                                                    <Icon name="trash" size={14} />
-                                                </button>
+                                                    }} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-90">
+                                                        <Icon name="trash" size={14} />
+                                                    </button>
+                                                </div>
                                             </div>
-                                        </div>
-                                    ))}
-                                </div>
-
-                                <div className="pt-4 border-t border-gray-100 mt-4">
-                                    <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest">新增分類</p>
-                                    <div className="flex gap-2">
-                                        <div className="flex-1 relative">
-                                            <input 
-                                                type="text" placeholder="例: 母嬰用品" value={newCat.name} 
-                                                onChange={(e) => setNewCat({...newCat, name: e.target.value})}
-                                                className="w-full p-3 bg-gray-50 rounded-xl outline-none font-bold text-sm border-2 border-transparent focus:border-theme-500"
-                                            />
-                                        </div>
-                                        <select 
-                                            value={newCat.icon} onChange={(e)=>setNewCat({...newCat, icon: e.target.value})}
-                                            className="p-3 bg-gray-50 rounded-xl font-bold text-xs outline-none appearance-none"
-                                        >
-                                            <option value="tag">🏷️</option>
-                                            <option value="sparkles">✨</option>
-                                            <option value="coffee">☕</option>
-                                            <option value="cookie">🍪</option>
-                                            <option value="bag">🛍️</option>
-                                        </select>
-                                        <button 
-                                            onClick={() => {
-                                                if(!newCat.name) return;
-                                                const newList = [...categoryList, { id: Date.now().toString(), name: newCat.name, icon: newCat.icon }];
-                                                setCategoryList(newList);
-                                                saveCategories(newList);
-                                                setNewCat({name:'', icon:'tag'});
-                                            }}
-                                            className="p-3 btn-gradient text-white rounded-xl active:scale-90"
-                                        >
-                                            <Icon name="plus" size={16} />
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* 主題色彩選擇區 */}
-                                <div className="pt-4 mt-4 border-t border-gray-100">
-                                    <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest">主題色彩切換</p>
-                                    <div className="flex gap-2 overflow-x-auto pb-2 -mx-2 px-2">
-                                        {Object.entries(THEMES).map(([key, theme]) => (
-                                            <button
-                                                key={key}
-                                                onClick={async () => {
-                                                    setActiveTheme(key);
-                                                    await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config').update({ theme: key });
-                                                }}
-                                                className={`px-3 py-2 rounded-xl flex items-center gap-1.5 shrink-0 font-bold text-xs transition-all ${activeTheme === key ? 'bg-theme-600 text-white shadow-md' : 'bg-gray-50 text-gray-400 hover:bg-gray-100'}`}
-                                            >
-                                                <span>{theme.icon}</span>
-                                                <span>{theme.name}</span>
-                                            </button>
                                         ))}
                                     </div>
+
+                                    {/* 新增分類 */}
+                                    <div className="pt-4 border-t border-gray-100">
+                                        <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest">新增分類</p>
+                                        <div className="flex gap-2">
+                                            <div className="flex-1 relative">
+                                                <input 
+                                                    type="text" placeholder="例: 母嬰用品" value={newCat.name} 
+                                                    onChange={(e) => setNewCat({...newCat, name: e.target.value})}
+                                                    className="w-full p-3 bg-gray-50 rounded-xl outline-none font-bold text-sm border-2 border-transparent focus:border-theme-500"
+                                                />
+                                            </div>
+                                            <select 
+                                                value={newCat.icon} onChange={(e)=>setNewCat({...newCat, icon: e.target.value})}
+                                                className="p-3 bg-gray-50 rounded-xl font-bold text-xs outline-none appearance-none"
+                                            >
+                                                <option value="tag">🏷️</option>
+                                                <option value="sparkles">✨</option>
+                                                <option value="coffee">☕</option>
+                                                <option value="cookie">🍪</option>
+                                                <option value="bag">🛍️</option>
+                                            </select>
+                                            <button 
+                                                onClick={() => {
+                                                    if(!newCat.name) return;
+                                                    const newList = [...categoryList, { id: Date.now().toString(), name: newCat.name, icon: newCat.icon }];
+                                                    setCategoryList(newList);
+                                                    saveCategories(newList);
+                                                    setNewCat({name:'', icon:'tag'});
+                                                }}
+                                                className="p-3 btn-gradient text-white rounded-xl active:scale-90"
+                                            >
+                                                <Icon name="plus" size={16} />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    {/* AI 掃描金鑰設定 (安全儲存在本機，不上傳 GitHub) */}
+                                    <div className="pt-4 border-t border-gray-100">
+                                        <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest flex items-center gap-1.5">
+                                            <Icon name="key" size={12} className="text-theme-500" /> AI 拍照掃描金鑰 (Gemini API Key)
+                                        </p>
+                                        <input 
+                                            type="password" 
+                                            placeholder="貼上你的 AIzaSy... 金鑰 (自動儲存)" 
+                                            value={geminiApiKey}
+                                            onChange={(e) => handleApiKeyChange(e.target.value)}
+                                            className="w-full p-3 bg-gray-50 rounded-xl outline-none font-bold text-xs border-2 border-transparent focus:border-theme-500"
+                                        />
+                                        <p className="text-[10px] text-gray-400 mt-1.5 ml-1">
+                                            {geminiApiKey ? '✅ 已設定金鑰，僅儲存在此手機中' : '填入免費金鑰即可在手機上使用 AI 拍照自動填表'}
+                                        </p>
+                                    </div>
+
+                                    {/* 主題色彩選擇區 */}
+                                    <div className="pt-4 border-t border-gray-100">
+                                        <p className="text-[10px] font-black text-gray-400 mb-2 uppercase tracking-widest">主題色彩切換</p>
+                                        <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
+                                            {Object.entries(THEMES).map(([key, theme]) => (
+                                                <button
+                                                    key={key}
+                                                    onClick={async () => {
+                                                        setActiveTheme(key);
+                                                        await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config').update({ theme: key });
+                                                    }}
+                                                    className={`px-3 py-2 rounded-xl flex items-center gap-1.5 shrink-0 font-bold text-xs transition-all ${activeTheme === key ? 'bg-theme-600 text-white shadow-md' : 'bg-gray-50 text-gray-400 hover:bg-gray-100'}`}
+                                                >
+                                                    <span>{theme.icon}</span>
+                                                    <span>{theme.name}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
                                 </div>
 
-                                <button onClick={() => setModals({...modals, catMgr: false})} className="mt-4 w-full py-4 text-theme-600 font-black text-sm uppercase tracking-widest border-2 border-theme-50 rounded-2xl">關閉設定</button>
+                                <button onClick={() => setModals({...modals, catMgr: false})} className="mt-4 w-full py-4 text-theme-600 font-black text-sm uppercase tracking-widest border-2 border-theme-50 rounded-2xl shrink-0">關閉設定</button>
                             </div>
                         </div>
                     )}
@@ -562,8 +692,51 @@
                         <input type="text" value={newStore} onChange={(e)=>setNewStore(e.target.value)} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" placeholder="超市名稱" autoFocus />
                     </Modal>}
 
-                    {modals.item && <Modal title="新增商品" icon="plus" onClose={()=>setModals({...modals, item:false})} onConfirm={addItem}>
+                    {modals.item && <Modal title="新增商品" icon="plus" onClose={()=>{ setModals({...modals, item:false}); setScanStatus(null); }} onConfirm={()=>{ addItem(); setScanStatus(null); }}>
                         <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
+                            {/* AI 拍照自動掃描區塊 */}
+                            <label className={`flex flex-col items-center justify-center p-5 border-2 border-dashed rounded-[2rem] cursor-pointer transition-all relative overflow-hidden ${isScanning ? 'border-theme-400 bg-theme-50 animate-pulse pointer-events-none' : 'border-theme-200 bg-theme-50/70 hover:bg-theme-100/70'}`}>
+                                {isScanning ? (
+                                    <div className="flex flex-col items-center py-2">
+                                        <div className="w-8 h-8 border-4 border-theme-200 border-t-theme-600 rounded-full animate-spin mb-2"></div>
+                                        <span className="text-xs font-black text-theme-600 tracking-widest">✨ AI 正在掃描商品中...</span>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center gap-4 w-full justify-center">
+                                        {newItem.imageUrl ? (
+                                            <img src={newItem.imageUrl} className="w-16 h-16 rounded-2xl object-cover shadow-sm shrink-0 border-2 border-white" />
+                                        ) : (
+                                            <div className="w-12 h-12 rounded-2xl btn-gradient text-white flex items-center justify-center shadow-md shrink-0">
+                                                <Icon name="camera" size={24} />
+                                            </div>
+                                        )}
+                                        <div className="text-left">
+                                            <p className="text-sm font-black text-theme-700 flex items-center gap-1">
+                                                <Icon name="sparkles" size={14} className="text-theme-500" />
+                                                {newItem.imageUrl ? '重新拍照 / AI 掃描' : 'AI 拍照自動掃描填入'}
+                                            </p>
+                                            <p className="text-[10px] font-bold text-theme-500/80 mt-0.5">拍攝商品包裝或價錢牌即可自動辨識</p>
+                                        </div>
+                                    </div>
+                                )}
+                                <input 
+                                    type="file" 
+                                    accept="image/*" 
+                                    capture="environment"
+                                    className="hidden" 
+                                    onChange={(e)=>handleImg(e, (url)=>{
+                                        setNewItem(prev => ({...prev, imageUrl: url}));
+                                        scanProductWithAI(url);
+                                    })} 
+                                />
+                            </label>
+
+                            {scanStatus && (
+                                <div className={`text-xs font-black px-4 py-2.5 rounded-2xl text-center ${scanStatus.type === 'success' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : scanStatus.type === 'error' ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-theme-50 text-theme-600'}`}>
+                                    {scanStatus.text}
+                                </div>
+                            )}
+
                             <div><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品名稱</p><input type="text" placeholder="例: 益力多" value={newItem.name} onChange={(e)=>setNewItem({...newItem, name:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500" /></div>
                             
                             <div className="flex gap-2">
@@ -580,7 +753,6 @@
                                 <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">商品分類</p><select value={newItem.category} onChange={(e)=>setNewItem({...newItem, category:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none">{categoryList.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}</select></div>
                                 <div className="flex-1"><p className="text-[10px] font-black text-gray-400 mb-1 ml-1">標籤設定</p><select value={newItem.tag || '原價'} onChange={(e)=>setNewItem({...newItem, tag:e.target.value})} className="w-full p-4 bg-gray-50 rounded-2xl outline-none font-bold border-2 focus:border-theme-500 appearance-none"><option value="原價">原價</option><option value="特價">特價</option></select></div>
                             </div>
-                            <label className="flex flex-col items-center justify-center p-6 border-2 border-dashed border-theme-100 bg-theme-50 rounded-[2rem] cursor-pointer hover:bg-theme-100 transition-all"><Icon name="camera" size={32} className="mb-2 text-theme-600" /><span className="text-[10px] font-black text-theme-600 uppercase tracking-widest text-center">{newItem.imageUrl ? '✅ 照片已就緒' : '拍照或選取圖片'}</span><input type="file" accept="image/*" className="hidden" onChange={(e)=>handleImg(e, (url)=>setNewItem({...newItem, imageUrl:url}))} /></label>
                         </div>
                     </Modal>}
 
