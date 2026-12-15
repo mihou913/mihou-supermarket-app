@@ -310,9 +310,11 @@
                     img.src = ev.target.result;
                 };
                 r.readAsDataURL(f);
+                // 清空 input 值，確保重複選取同一張圖片也能觸發
+                e.target.value = '';
             };
 
-            // AI 拍照自動掃描辨識商品資訊 (使用 Gemini API)
+            // AI 拍照/上傳自動掃描辨識商品資訊 (使用 Gemini API)
             const scanProductWithAI = async (dataUrl) => {
                 const apiKey = geminiApiKey.trim();
                 setIsScanning(true);
@@ -693,42 +695,63 @@
 
                     {modals.item && <Modal title="新增商品" icon="plus" onClose={()=>{ setModals({...modals, item:false}); setScanStatus(null); }} onConfirm={()=>{ addItem(); setScanStatus(null); }}>
                         <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
-                            {/* AI 拍照自動掃描區塊 */}
-                            <label className={`flex flex-col items-center justify-center p-5 border-2 border-dashed rounded-[2rem] cursor-pointer transition-all relative overflow-hidden ${isScanning ? 'border-theme-400 bg-theme-50 animate-pulse pointer-events-none' : 'border-theme-200 bg-theme-50/70 hover:bg-theme-100/70'}`}>
+                            {/* AI 智能掃描區塊：支援直接拍照與上傳相簿/檔案 */}
+                            <div className={`p-4 border-2 border-dashed rounded-[2rem] transition-all ${isScanning ? 'border-theme-400 bg-theme-50 animate-pulse' : 'border-theme-200 bg-theme-50/70'}`}>
                                 {isScanning ? (
-                                    <div className="flex flex-col items-center py-2">
+                                    <div className="flex flex-col items-center py-4">
                                         <div className="w-8 h-8 border-4 border-theme-200 border-t-theme-600 rounded-full animate-spin mb-2"></div>
                                         <span className="text-xs font-black text-theme-600 tracking-widest">✨ AI 正在掃描商品中...</span>
                                     </div>
                                 ) : (
-                                    <div className="flex items-center gap-4 w-full justify-center">
-                                        {newItem.imageUrl ? (
-                                            <img src={newItem.imageUrl} className="w-16 h-16 rounded-2xl object-cover shadow-sm shrink-0 border-2 border-white" />
-                                        ) : (
-                                            <div className="w-12 h-12 rounded-2xl btn-gradient text-white flex items-center justify-center shadow-md shrink-0">
-                                                <Icon name="camera" size={24} />
+                                    <div className="space-y-3">
+                                        <div className="flex items-center gap-3 justify-center">
+                                            {newItem.imageUrl && (
+                                                <img src={newItem.imageUrl} className="w-12 h-12 rounded-xl object-cover shadow-sm shrink-0 border-2 border-white" />
+                                            )}
+                                            <div className={newItem.imageUrl ? 'text-left' : 'text-center'}>
+                                                <p className="text-sm font-black text-theme-700 flex items-center justify-center gap-1">
+                                                    <Icon name="sparkles" size={14} className="text-theme-500" />
+                                                    AI 智能掃描自動填入
+                                                </p>
+                                                <p className="text-[10px] font-bold text-theme-500/80 mt-0.5">拍攝或上傳商品包裝、價錢牌即可自動辨識</p>
                                             </div>
-                                        )}
-                                        <div className="text-left">
-                                            <p className="text-sm font-black text-theme-700 flex items-center gap-1">
-                                                <Icon name="sparkles" size={14} className="text-theme-500" />
-                                                {newItem.imageUrl ? '重新拍照 / AI 掃描' : 'AI 拍照自動掃描填入'}
-                                            </p>
-                                            <p className="text-[10px] font-bold text-theme-500/80 mt-0.5">拍攝商品包裝或價錢牌即可自動辨識</p>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2.5">
+                                            {/* 按鈕 1：直接開啟相機拍照 */}
+                                            <label className="flex items-center justify-center gap-1.5 py-3 px-2 btn-gradient text-white rounded-2xl cursor-pointer font-black text-xs shadow-sm active:scale-95 transition-all">
+                                                <Icon name="camera" size={16} />
+                                                <span>立即拍照</span>
+                                                <input 
+                                                    type="file" 
+                                                    accept="image/*" 
+                                                    capture="environment"
+                                                    className="hidden" 
+                                                    onChange={(e)=>handleImg(e, (url)=>{
+                                                        setNewItem(prev => ({...prev, imageUrl: url}));
+                                                        scanProductWithAI(url);
+                                                    })} 
+                                                />
+                                            </label>
+
+                                            {/* 按鈕 2：從相簿或檔案上傳圖片 */}
+                                            <label className="flex items-center justify-center gap-1.5 py-3 px-2 bg-white text-theme-600 border-2 border-theme-200 rounded-2xl cursor-pointer font-black text-xs shadow-sm hover:bg-theme-50 active:scale-95 transition-all">
+                                                <Icon name="upload" size={16} />
+                                                <span>相簿 / 檔案</span>
+                                                <input 
+                                                    type="file" 
+                                                    accept="image/*"
+                                                    className="hidden" 
+                                                    onChange={(e)=>handleImg(e, (url)=>{
+                                                        setNewItem(prev => ({...prev, imageUrl: url}));
+                                                        scanProductWithAI(url);
+                                                    })} 
+                                                />
+                                            </label>
                                         </div>
                                     </div>
                                 )}
-                                <input 
-                                    type="file" 
-                                    accept="image/*" 
-                                    capture="environment"
-                                    className="hidden" 
-                                    onChange={(e)=>handleImg(e, (url)=>{
-                                        setNewItem(prev => ({...prev, imageUrl: url}));
-                                        scanProductWithAI(url);
-                                    })} 
-                                />
-                            </label>
+                            </div>
 
                             {scanStatus && (
                                 <div className={`text-xs font-black px-4 py-2.5 rounded-2xl text-center ${scanStatus.type === 'success' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : scanStatus.type === 'error' ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-theme-50 text-theme-600'}`}>
