@@ -415,14 +415,19 @@
                                     cheapestPrice: { type: "STRING" },
                                     category: { type: "STRING" },
                                     tag: { type: "STRING" }
-                                },
-                                required: ["name", "unitValue", "unitType", "cheapestPrice", "category", "tag"]
+                                }
                             }
                         }
                     };
 
-                    // 使用最新支援的 Gemini 免費額度模型，並依序自動備援
-                    const models = ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+                    // 優先使用最快速且不易塞車的免費模型，並依序提供 5 組自動備援
+                    const models = [
+                        'gemini-3.5-flash-lite',
+                        'gemini-3.1-flash-lite',
+                        'gemini-3.6-flash',
+                        'gemini-3.8-flash',
+                        'gemini-4-hydrogen'
+                    ];
                     let result = null;
                     let lastError = null;
 
@@ -487,10 +492,15 @@
                 } catch (err) {
                     console.error("AI Scan Error:", err);
                     const msg = err.message || '';
-                    if (msg.toLowerCase().includes('location')) {
+                    const lowerMsg = msg.toLowerCase();
+                    if (lowerMsg.includes('location')) {
                         setScanStatus({ type: 'error', text: '🌍 地區限制：請確認已將 api/gemini.js 上傳至 GitHub，或開啟 VPN 後再試！' });
-                    } else if (msg.toLowerCase().includes('api key')) {
+                    } else if (lowerMsg.includes('api key')) {
                         setScanStatus({ type: 'error', text: '🔑 API Key 無效：請檢查左下角「⚙️ 設定」裡的金鑰是否複製完整。' });
+                    } else if (lowerMsg.includes('high demand') || lowerMsg.includes('overloaded') || lowerMsg.includes('503')) {
+                        setScanStatus({ type: 'error', text: '🚦 Google 伺服器剛好尖峰擁擠，請稍等 3 秒再重新上傳試試看！' });
+                    } else if (lowerMsg.includes('quota') || lowerMsg.includes('429')) {
+                        setScanStatus({ type: 'error', text: '⏳ 免費額度短時間內請求過快，請稍等 1 分鐘後再掃描。' });
                     } else {
                         setScanStatus({ type: 'error', text: `辨識失敗 (${msg})，請確認網路或手動填寫。` });
                     }
