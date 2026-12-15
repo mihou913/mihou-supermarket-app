@@ -186,6 +186,7 @@
             const [newItem, setNewItem] = useState({ name: '', category: '飲料', imageUrl: '', tag: '原價', unitValue: '', unitType: 'ml', cheapestAt: '', cheapestPrice: '' });
             const [editingItem, setEditingItem] = useState(null);
             const [itemToDelete, setItemToDelete] = useState(null);
+            const [catToDelete, setCatToDelete] = useState(null);
             const [viewingImage, setViewingImage] = useState(null);
 
             // AI 掃描狀態與本機儲存的 Gemini API Key
@@ -197,11 +198,13 @@
             const [isSearchActive, setIsSearchActive] = useState(false);
             const [searchQuery, setSearchQuery] = useState('');
 
+            // 匿名登入 Firebase
             useEffect(() => {
                 auth.signInAnonymously().catch(err => console.error(err));
                 return auth.onAuthStateChanged(u => setUser(u));
             }, []);
 
+            // 監聽雲端設定與商品清單
             useEffect(() => {
                 if (!user) return;
                 const unsubSettings = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config')
@@ -243,6 +246,7 @@
                 return () => { unsubSettings(); unsubItems(); };
             }, [user]);
 
+            // 套用動態主題色 CSS 變數
             useEffect(() => {
                 const root = document.documentElement;
                 const colors = THEMES[activeTheme] || THEMES.emerald;
@@ -253,11 +257,13 @@
                 });
             }, [activeTheme]);
 
+            // 儲存本機 Gemini API Key
             const handleApiKeyChange = (val) => {
                 setGeminiApiKey(val);
                 localStorage.setItem('mihou_gemini_api_key', val.trim());
             };
 
+            // 商品 CRUD 操作
             const updateItem = (id, data) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).update(data);
             const deleteItem = (id) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).delete();
             const addItem = () => {
@@ -267,6 +273,7 @@
                 setModals({...modals, item: false});
             };
 
+            // 儲存與排序分類
             const saveCategories = async (newList) => {
                 const ref = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('settings').doc('config');
                 await ref.update({ categories: newList });
@@ -283,6 +290,7 @@
                 await saveCategories(newList);
             };
 
+            // 圖片壓縮與轉 Base64
             const handleImg = (e, cb) => {
                 const f = e.target.files[0];
                 if (!f) return;
@@ -586,16 +594,7 @@
                                                         <Icon name="arrowDown" size={14} />
                                                     </button>
                                                     <div className="w-px h-4 bg-gray-200 mx-1"></div>
-                                                    <button onClick={() => {
-                                                        if(confirm(`確定刪除「${cat.name}」分類嗎？`)){
-                                                            const newList = categoryList.filter(c => c.id !== cat.id);
-                                                            setCategoryList(newList);
-                                                            saveCategories(newList);
-                                                            if (activeCategory === cat.name && newList.length > 0) {
-                                                                setActiveCategory(newList[0].name);
-                                                            }
-                                                        }
-                                                    }} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-90">
+                                                    <button onClick={() => setCatToDelete(cat)} className="p-1.5 text-gray-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-all active:scale-90">
                                                         <Icon name="trash" size={14} />
                                                     </button>
                                                 </div>
@@ -802,6 +801,21 @@
                         <div className="text-center py-4">
                             <p className="text-gray-600 font-bold text-lg mb-2">確定要刪除「{itemToDelete.name}」嗎？</p>
                             <p className="text-xs text-red-500 font-black">此動作無法復原！</p>
+                        </div>
+                    </Modal>}
+
+                    {catToDelete && <Modal title="刪除分類" icon="trash" onClose={()=>setCatToDelete(null)} onConfirm={()=>{
+                        const newList = categoryList.filter(c => c.id !== catToDelete.id);
+                        setCategoryList(newList);
+                        saveCategories(newList);
+                        if (activeCategory === catToDelete.name && newList.length > 0) {
+                            setActiveCategory(newList[0].name);
+                        }
+                        setCatToDelete(null);
+                    }}>
+                        <div className="text-center py-4">
+                            <p className="text-gray-600 font-bold text-lg mb-2">確定刪除「{catToDelete.name}」分類嗎？</p>
+                            <p className="text-xs text-gray-400 font-bold">該分類下的商品資料不會遺失</p>
                         </div>
                     </Modal>}
 
