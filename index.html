@@ -200,6 +200,13 @@
             const [geminiApiKey, setGeminiApiKey] = useState(() => localStorage.getItem('mihou_gemini_api_key') || '');
             const [isScanning, setIsScanning] = useState(false);
             const [scanStatus, setScanStatus] = useState(null);
+            const [scanImages, setScanImages] = useState([]);
+
+            // 新增他店比價彈窗狀態
+            const [comparingItem, setComparingItem] = useState(null);
+            const [newPriceEntry, setNewPriceEntry] = useState({ store: '', price: '', tag: '原價' });
+            const [isCompareScanning, setIsCompareScanning] = useState(false);
+            const [compareScanStatus, setCompareScanStatus] = useState(null);
             
             const [newCat, setNewCat] = useState({ name: '', icon: 'tag' });
             const [isSearchActive, setIsSearchActive] = useState(false);
@@ -280,10 +287,90 @@
             // 商品 CRUD 操作
             const updateItem = (id, data) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).update(data);
             const deleteItem = (id) => db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').doc(id).delete();
+
+            // 取得標準化後的多超市價格清單 (自動相容舊版最平/最貴欄位)
+            const getNormalizedPrices = (item) => {
+                if (Array.isArray(item.prices)) return item.prices;
+                const list = [];
+                if (item.cheapestAt || (item.cheapestPrice && parseFloat(item.cheapestPrice) > 0)) {
+                    list.push({
+                        id: 'legacy-1',
+                        store: item.cheapestAt || '未選超市',
+                        price: item.cheapestPrice || '',
+                        tag: item.tag || '原價'
+                    });
+                }
+                if (item.mostExpensiveAt || (item.mostExpensivePrice && parseFloat(item.mostExpensivePrice) > 0)) {
+                    list.push({
+                        id: 'legacy-2',
+                        store: item.mostExpensiveAt || '未選超市',
+                        price: item.mostExpensivePrice || '',
+                        tag: '原價'
+                    });
+                }
+                return list;
+            };
+
+            // 自動排序並計算最平、最貴與價差
+            const getSortedPriceStats = (item) => {
+                const rawList = getNormalizedPrices(item);
+                const sorted = [...rawList].sort((a, b) => {
+                    const pa = parseFloat(a.price);
+                    const pb = parseFloat(b.price);
+                    const validA = !isNaN(pa) && pa > 0;
+                    const validB = !isNaN(pb) && pb > 0;
+                    if (validA && validB) return pa - pb;
+                    if (validA) return -1;
+                    if (validB) return 1;
+                    return 0;
+                });
+                const validNums = sorted.map(p => parseFloat(p.price)).filter(n => !isNaN(n) && n > 0);
+                const minPrice = validNums.length > 0 ? Math.min(...validNums) : null;
+                const maxPrice = validNums.length > 0 ? Math.max(...validNums) : null;
+                const diff = (validNums.length >= 2 && maxPrice > minPrice) ? (maxPrice - minPrice) : 0;
+                return { sorted, minPrice, maxPrice, diff, validCount: validNums.length };
+            };
+
+            // 為指定商品新增或更新某間超市的報價
+            const upsertStorePrice = async (item, entry) => {
+                if (!entry.store && !entry.price) return;
+                const currentList = getNormalizedPrices(item);
+                const storeName = entry.store || '未選超市';
+                const existingIdx = currentList.findIndex(p => p.store === storeName && storeName !== '未選超市');
+                let updatedList;
+                if (existingIdx >= 0) {
+                    // 若該超市已有紀錄，直接更新為最新價錢與標籤
+                    updatedList = currentList.map((p, idx) => idx === existingIdx ? { ...p, price: entry.price, tag: entry.tag || '原價' } : p);
+                } else {
+                    updatedList = [...currentList, { id: Date.now().toString(), store: storeName, price: entry.price, tag: entry.tag || '原價' }];
+                }
+                await updateItem(item.id, { prices: updatedList });
+            };
+
+            // 移除某間超市的報價
+            const removeStorePrice = async (item, priceId) => {
+                const currentList = getNormalizedPrices(item);
+                const updatedList = currentList.filter(p => p.id !== priceId);
+                await updateItem(item.id, { prices: updatedList });
+            };
+
             const addItem = () => {
                 if (!newItem.name.trim()) return;
-                db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').add({ ...newItem, region: activeRegion });
+                const initialPrices = (newItem.cheapestAt || (newItem.cheapestPrice && parseFloat(newItem.cheapestPrice) > 0))
+                    ? [{ id: Date.now().toString(), store: newItem.cheapestAt || '未選超市', price: newItem.cheapestPrice || '', tag: newItem.tag || '原價' }]
+                    : [];
+                db.collection('artifacts').doc(appId).collection('public').doc('data').collection('items').add({
+                    name: newItem.name.trim(),
+                    category: newItem.category,
+                    imageUrl: newItem.imageUrl,
+                    tag: newItem.tag,
+                    unitValue: newItem.unitValue,
+                    unitType: newItem.unitType,
+                    prices: initialPrices,
+                    region: activeRegion
+                });
                 setNewItem({ name: '', category: activeCategory || categoryList[0]?.name || '飲料', imageUrl: '', tag: '原價', unitValue: '', unitType: 'ml', cheapestAt: '', cheapestPrice: '' });
+                setScanImages([]);
                 setScanStatus(null);
                 setModals({ ...modals, item: false });
             };
@@ -363,6 +450,31 @@
                 e.target.value = '';
             };
 
+            // 支援一次選取多張圖片並壓縮 (用於 AI 多圖綜合掃描)
+            const handleMultiImgs = (e, cb) => {
+                const files = Array.from(e.target.files || []);
+                if (!files.length) return;
+                Promise.all(files.map(f => new Promise((resolve) => {
+                    const r = new FileReader();
+                    r.onload = (ev) => {
+                        const img = new Image();
+                        img.onload = () => {
+                            const canvas = document.createElement('canvas');
+                            const ctx = canvas.getContext('2d');
+                            const size = 600;
+                            let w = img.width, h = img.height;
+                            if (w > h) { h *= size / w; w = size; } else { w *= size / h; h = size; }
+                            canvas.width = w; canvas.height = h;
+                            ctx.drawImage(img, 0, 0, w, h);
+                            resolve(canvas.toDataURL('image/jpeg', 0.7));
+                        };
+                        img.src = ev.target.result;
+                    };
+                    r.readAsDataURL(f);
+                }))).then(urls => cb(urls));
+                e.target.value = '';
+            };
+
             // 下載原圖功能
             const downloadImage = (dataUrl, fileName) => {
                 const link = document.createElement('a');
@@ -373,111 +485,131 @@
                 document.body.removeChild(link);
             };
 
-            // AI 拍照/上傳自動掃描辨識商品資訊 (優先走 Vercel 美國中轉通道，澳門免開 VPN)
-            const scanProductWithAI = async (dataUrl) => {
+            // 共用 Gemini 視覺辨識核心 (支援單張或多張圖片 + Vercel 美國中轉通道 + 5 組防塞車備援模型)
+            const callGeminiVision = async (dataUrls, prompt, responseSchema) => {
                 const apiKey = geminiApiKey.trim();
-                if (!apiKey) {
+                const urlList = Array.isArray(dataUrls) ? dataUrls : [dataUrls];
+                const imageParts = urlList.map(url => ({
+                    inlineData: { mimeType: "image/jpeg", data: url.split(',')[1] }
+                }));
+                const payload = {
+                    contents: [{
+                        role: "user",
+                        parts: [
+                            { text: prompt },
+                            ...imageParts
+                        ]
+                    }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema
+                    }
+                };
+
+                const models = [
+                    'gemini-3.5-flash-lite',
+                    'gemini-3.1-flash-lite',
+                    'gemini-3.6-flash',
+                    'gemini-3.8-flash',
+                    'gemini-4-hydrogen'
+                ];
+                let result = null;
+                let lastError = null;
+
+                for (const model of models) {
+                    try {
+                        let response = await fetch('/api/gemini', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ apiKey, model, payload })
+                        });
+
+                        if (response.status === 404 && response.headers.get('X-Proxy-Source') !== 'vercel-us') {
+                            const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+                            response = await fetch(directUrl, {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(payload)
+                            });
+                        }
+
+                        if (!response.ok) {
+                            const errJson = await response.json().catch(() => ({}));
+                            const errMsg = errJson?.error?.message || `HTTP ${response.status}`;
+                            lastError = errMsg;
+                            if (errMsg.toLowerCase().includes('location') || errMsg.toLowerCase().includes('api key')) {
+                                break;
+                            }
+                            continue;
+                        }
+
+                        const data = await response.json();
+                        const textOutput = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                        if (textOutput) {
+                            const cleanJson = textOutput.replace(/```json\s*|\s*```/g, '').trim();
+                            result = JSON.parse(cleanJson);
+                            break;
+                        }
+                    } catch (innerErr) {
+                        lastError = innerErr.message;
+                    }
+                }
+
+                if (!result) throw new Error(lastError || '無法取得 AI 回應');
+                return result;
+            };
+
+            const formatAIError = (err) => {
+                const msg = err.message || '';
+                const lowerMsg = msg.toLowerCase();
+                if (lowerMsg.includes('location')) return '🌍 地區限制：請確認已將 api/gemini.js 上傳至 GitHub，或開啟 VPN 後再試！';
+                if (lowerMsg.includes('api key')) return '🔑 API Key 無效：請檢查左下角「⚙️ 設定」裡的金鑰是否複製完整。';
+                if (lowerMsg.includes('high demand') || lowerMsg.includes('overloaded') || lowerMsg.includes('503')) return '🚦 Google 伺服器剛好尖峰擁擠，請稍等 3 秒再重新上傳試試看！';
+                if (lowerMsg.includes('quota') || lowerMsg.includes('429')) return '⏳ 免費額度短時間內請求過快，請稍等 1 分鐘後再掃描。';
+                return `辨識失敗 (${msg})，請確認網路或手動填寫。`;
+            };
+
+            // AI 多圖綜合掃描辨識完整商品資訊 (不覆蓋商品封面照)
+            const scanProductWithAI = async (imagesToScan) => {
+                if (!geminiApiKey.trim()) {
                     setScanStatus({ type: 'error', text: '⚠️ 尚未設定金鑰！請先點左下角「⚙️ 設定」貼上你的 Gemini API Key。' });
+                    return;
+                }
+                if (!imagesToScan || imagesToScan.length === 0) {
+                    setScanStatus({ type: 'error', text: '⚠️ 請先拍攝或加入至少 1 張掃描圖片。' });
                     return;
                 }
 
                 setIsScanning(true);
-                setScanStatus({ type: 'info', text: '✨ AI 正在透過高速通道掃描辨識...' });
+                setScanStatus({ type: 'info', text: `✨ AI 正在綜合分析這 ${imagesToScan.length} 張照片...` });
 
                 try {
-                    const base64Data = dataUrl.split(',')[1];
                     const availableCategories = categoryList.map(c => c.name).join('、');
+                    const availableStores = (supermarketsMap[activeRegion] || []).join('、');
 
-                    const prompt = `你是一個超市比價助手。請仔細觀察這張商品照片（可能包含商品包裝或超市價錢牌），提取以下資訊並以 JSON 格式回傳：
+                    const prompt = `你是一個超市比價助手。這裡共有 ${imagesToScan.length} 張關於「同一個商品」的照片（可能分別拍了商品正面包裝、背面容量/重量標示，以及貨架上的價錢牌）。請綜合分析所有照片中的線索，整合提取以下資訊並以 JSON 格式回傳：
 1. 商品名稱（繁體中文，簡潔明瞭，例如「康師傅冰紅茶」、「維他奶原味」）
 2. 容量或數量數字（例如 500、1.5、6；看不出請留空字串）
 3. 單位（必須從以下清單擇一：${VALID_UNITS.join(', ')}；若不確定請填「個」）
-4. 價格（若照片中看得到價錢牌或標價，請提取純數字例如 12.5；沒看到價格請留空字串）
+4. 價格（若任一張照片中看得到價錢牌或標價，請提取純數字例如 12.5；沒看到價格請留空字串）
 5. 分類（請從以下現有分類中挑選最適合的一個：${availableCategories}）
-6. 標籤（若照片中有特價、促銷、減價、買一送一等字樣請填「特價」，否則填「原價」）`;
+6. 標籤（若照片中有特價、促銷、減價、買一送一等字樣請填「特價」，否則填「原價」）
+7. 超市名稱（若照片中有出現超市名稱，請盡量對應以下清單：${availableStores}；沒看到請留空字串）`;
 
-                    const payload = {
-                        contents: [{
-                            role: "user",
-                            parts: [
-                                { text: prompt },
-                                { inlineData: { mimeType: "image/jpeg", data: base64Data } }
-                            ]
-                        }],
-                        generationConfig: {
-                            responseMimeType: "application/json",
-                            responseSchema: {
-                                type: "OBJECT",
-                                properties: {
-                                    name: { type: "STRING" },
-                                    unitValue: { type: "STRING" },
-                                    unitType: { type: "STRING" },
-                                    cheapestPrice: { type: "STRING" },
-                                    category: { type: "STRING" },
-                                    tag: { type: "STRING" }
-                                }
-                            }
+                    const result = await callGeminiVision(imagesToScan, prompt, {
+                        type: "OBJECT",
+                        properties: {
+                            name: { type: "STRING" },
+                            unitValue: { type: "STRING" },
+                            unitType: { type: "STRING" },
+                            cheapestPrice: { type: "STRING" },
+                            category: { type: "STRING" },
+                            tag: { type: "STRING" },
+                            store: { type: "STRING" }
                         }
-                    };
+                    });
 
-                    // 優先使用最快速且不易塞車的免費模型，並依序提供 5 組自動備援
-                    const models = [
-                        'gemini-3.5-flash-lite',
-                        'gemini-3.1-flash-lite',
-                        'gemini-3.6-flash',
-                        'gemini-3.8-flash',
-                        'gemini-4-hydrogen'
-                    ];
-                    let result = null;
-                    let lastError = null;
-
-                    for (const model of models) {
-                        try {
-                            // 優先透過 Vercel 美國中轉通道連線，澳門/香港免開 VPN
-                            let response = await fetch('/api/gemini', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ apiKey, model, payload })
-                            });
-
-                            // 若尚未建立 api/gemini.js (或在本地預覽環境)，自動退回直連 Google API
-                            if (response.status === 404 && response.headers.get('X-Proxy-Source') !== 'vercel-us') {
-                                const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-                                response = await fetch(directUrl, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify(payload)
-                                });
-                            }
-
-                            if (!response.ok) {
-                                const errJson = await response.json().catch(() => ({}));
-                                const errMsg = errJson?.error?.message || `HTTP ${response.status}`;
-                                lastError = errMsg;
-                                // 若為地區限制或金鑰無效，直接停止嘗試其他模型
-                                if (errMsg.toLowerCase().includes('location') || errMsg.toLowerCase().includes('api key')) {
-                                    break;
-                                }
-                                continue;
-                            }
-
-                            const data = await response.json();
-                            const textOutput = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-                            if (textOutput) {
-                                const cleanJson = textOutput.replace(/```json\s*|\s*```/g, '').trim();
-                                result = JSON.parse(cleanJson);
-                                break;
-                            }
-                        } catch (innerErr) {
-                            lastError = innerErr.message;
-                        }
-                    }
-
-                    if (!result) {
-                        throw new Error(lastError || '無法取得 AI 回應');
-                    }
-
-                    // 自動填入表單欄位
+                    const regionStores = supermarketsMap[activeRegion] || [];
                     setNewItem(prev => ({
                         ...prev,
                         name: result.name || prev.name,
@@ -485,27 +617,57 @@
                         unitType: VALID_UNITS.includes(result.unitType) ? result.unitType : prev.unitType,
                         cheapestPrice: result.cheapestPrice || prev.cheapestPrice,
                         category: categoryList.some(c => c.name === result.category) ? result.category : prev.category,
-                        tag: result.tag === '特價' ? '特價' : '原價'
+                        tag: result.tag === '特價' ? '特價' : '原價',
+                        cheapestAt: regionStores.includes(result.store) ? result.store : prev.cheapestAt
                     }));
 
-                    setScanStatus({ type: 'success', text: '✅ 掃描完成！已自動幫你填好商品資料，請核對後按確認。' });
+                    setScanStatus({ type: 'success', text: `✅ 已綜合 ${imagesToScan.length} 張照片完成填表！商品封面照可於下方另行上傳。` });
                 } catch (err) {
                     console.error("AI Scan Error:", err);
-                    const msg = err.message || '';
-                    const lowerMsg = msg.toLowerCase();
-                    if (lowerMsg.includes('location')) {
-                        setScanStatus({ type: 'error', text: '🌍 地區限制：請確認已將 api/gemini.js 上傳至 GitHub，或開啟 VPN 後再試！' });
-                    } else if (lowerMsg.includes('api key')) {
-                        setScanStatus({ type: 'error', text: '🔑 API Key 無效：請檢查左下角「⚙️ 設定」裡的金鑰是否複製完整。' });
-                    } else if (lowerMsg.includes('high demand') || lowerMsg.includes('overloaded') || lowerMsg.includes('503')) {
-                        setScanStatus({ type: 'error', text: '🚦 Google 伺服器剛好尖峰擁擠，請稍等 3 秒再重新上傳試試看！' });
-                    } else if (lowerMsg.includes('quota') || lowerMsg.includes('429')) {
-                        setScanStatus({ type: 'error', text: '⏳ 免費額度短時間內請求過快，請稍等 1 分鐘後再掃描。' });
-                    } else {
-                        setScanStatus({ type: 'error', text: `辨識失敗 (${msg})，請確認網路或手動填寫。` });
-                    }
+                    setScanStatus({ type: 'error', text: formatAIError(err) });
                 } finally {
                     setIsScanning(false);
+                }
+            };
+
+            // AI 快速掃描價錢牌 (專門用在「新增他店比價」彈窗)
+            const scanPriceTagWithAI = async (dataUrl) => {
+                if (!geminiApiKey.trim()) {
+                    setCompareScanStatus({ type: 'error', text: '⚠️ 尚未設定金鑰！請先到左下角「⚙️ 設定」貼上 API Key。' });
+                    return;
+                }
+                setIsCompareScanning(true);
+                setCompareScanStatus({ type: 'info', text: '✨ AI 正在讀取價錢牌資訊...' });
+
+                try {
+                    const availableStores = (supermarketsMap[activeRegion] || []).join('、');
+                    const prompt = `請讀取這張超市價錢牌或商品標價照片，回傳 JSON：
+1. price：商品價格純數字（例如 12.5；沒看到請留空字串）
+2. tag：若看到特價、減價、促銷、會員價請填「特價」，否則填「原價」
+3. store：若看得出超市品牌，請從以下清單擇一：${availableStores}；否則留空字串`;
+
+                    const result = await callGeminiVision(dataUrl, prompt, {
+                        type: "OBJECT",
+                        properties: {
+                            price: { type: "STRING" },
+                            tag: { type: "STRING" },
+                            store: { type: "STRING" }
+                        }
+                    });
+
+                    const regionStores = supermarketsMap[activeRegion] || [];
+                    setNewPriceEntry(prev => ({
+                        ...prev,
+                        price: result.price || prev.price,
+                        tag: result.tag === '特價' ? '特價' : '原價',
+                        store: regionStores.includes(result.store) ? result.store : prev.store
+                    }));
+                    setCompareScanStatus({ type: 'success', text: '✅ 價錢牌掃描完成！確認超市與價錢後按加入即可自動排榜。' });
+                } catch (err) {
+                    console.error("Price Tag Scan Error:", err);
+                    setCompareScanStatus({ type: 'error', text: formatAIError(err) });
+                } finally {
+                    setIsCompareScanning(false);
                 }
             };
 
@@ -557,19 +719,29 @@
 
             // 篩選商品
             const currentSMs = supermarketsMap[activeRegion] || [];
-            const filteredItems = items.filter(i => {
-                const matchRegion = i.region === activeRegion || !i.region;
+            const regionItems = items.filter(i => i.region === activeRegion || !i.region);
+            const filteredItems = regionItems.filter(i => {
                 if (searchQuery.trim()) {
                     const q = searchQuery.trim().toLowerCase();
-                    return matchRegion && (
+                    const storesText = getNormalizedPrices(i).map(p => p.store).join(' ').toLowerCase();
+                    return (
                         (i.name || '').toLowerCase().includes(q) ||
-                        (i.cheapestAt || '').toLowerCase().includes(q) ||
-                        (i.mostExpensiveAt || '').toLowerCase().includes(q) ||
+                        storesText.includes(q) ||
                         (i.category || '').toLowerCase().includes(q)
                     );
                 }
-                return matchRegion && i.category === activeCategory;
+                return i.category === activeCategory;
             });
+
+            // 新增商品時自動偵測同區是否有同名或相似商品，方便一鍵合併比價
+            const similarExistingItems = (() => {
+                const q = (newItem.name || '').trim().toLowerCase();
+                if (q.length < 2) return [];
+                return regionItems.filter(i => {
+                    const n = (i.name || '').trim().toLowerCase();
+                    return n && (n.includes(q) || q.includes(n));
+                }).slice(0, 3);
+            })();
 
             return (
                 <div className="h-screen flex flex-col bg-white max-w-md mx-auto shadow-2xl overflow-hidden relative border-x border-gray-100">
@@ -608,6 +780,7 @@
                                 <button
                                     onClick={() => {
                                         setNewItem({ name: '', category: activeCategory || categoryList[0]?.name || '飲料', imageUrl: '', tag: '原價', unitValue: '', unitType: 'ml', cheapestAt: '', cheapestPrice: '' });
+                                        setScanImages([]);
                                         setScanStatus(null);
                                         setModals({ ...modals, item: true });
                                     }}
@@ -650,34 +823,38 @@
                                         <button
                                             key={cat.name}
                                             onClick={() => { setActiveCategory(cat.name); setSearchQuery(''); }}
-                                            className={`w-full py-4 px-1 text-[11px] font-bold transition-all flex flex-col items-center gap-1.5 ${active ? 'sidebar-active font-black' : 'text-gray-400 hover:text-gray-600'}`}
+                                            className={`w-full py-3.5 px-1 flex flex-col items-center gap-1.5 transition-all ${active ? 'sidebar-active font-black' : 'text-gray-400 hover:text-gray-600 font-bold'}`}
                                         >
-                                            <Icon name={cat.icon || 'tag'} size={15} className={active ? 'text-theme-600' : 'opacity-40'} />
-                                            <span className="leading-tight text-center break-words px-1">{cat.name}</span>
+                                            <Icon name={cat.icon || 'tag'} size={16} className={active ? 'text-theme-600' : 'opacity-50'} />
+                                            <span className="text-[10px] leading-tight text-center break-words px-1">{cat.name}</span>
                                         </button>
                                     );
                                 })}
                             </div>
-                            {/* 左下角設定按鈕 */}
-                            <div className="p-2 border-t border-gray-100 bg-gray-50">
-                                <button
-                                    onClick={() => setModals({ ...modals, catMgr: true })}
-                                    className="w-full py-3 rounded-2xl flex flex-col items-center justify-center gap-1 text-gray-400 hover:text-theme-600 hover:bg-white transition-all active:scale-95"
-                                >
-                                    <Icon name="settings" size={18} />
-                                    <span className="text-[10px] font-bold">設定</span>
-                                </button>
-                            </div>
+                            {/* 底部設定按鈕 */}
+                            <button
+                                onClick={() => setModals({ ...modals, catMgr: true })}
+                                className="py-4 border-t border-gray-100 flex flex-col items-center gap-1 text-gray-400 hover:text-theme-600 transition-colors shrink-0 bg-gray-50/90"
+                            >
+                                <Icon name="settings" size={18} />
+                                <span className="text-[10px] font-bold">設定</span>
+                            </button>
                         </div>
 
-                        {/* 右側商品列表 */}
-                        <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-white">
-                            <div className="flex justify-between items-center text-[11px] font-black text-gray-400 px-1">
-                                <span>{searchQuery.trim() ? `🔍 搜尋結果：「${searchQuery}」` : activeCategory}</span>
-                                <span className="bg-gray-100 px-2 py-0.5 rounded-full text-[10px]">{filteredItems.length} 項</span>
+                        {/* 右側商品清單 */}
+                        <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-gray-50/40">
+                            <div className="flex justify-between items-center px-1 mb-1">
+                                <span className="text-xs font-black text-gray-400 tracking-wider">
+                                    {searchQuery.trim() ? `搜尋「${searchQuery}」` : activeCategory}
+                                </span>
+                                <span className="text-[10px] font-bold text-gray-400 bg-gray-100 px-2.5 py-0.5 rounded-full">
+                                    {filteredItems.length} 項
+                                </span>
                             </div>
 
-                            {filteredItems.map(item => (
+                            {filteredItems.map(item => {
+                                const { sorted, minPrice, maxPrice, diff, validCount } = getSortedPriceStats(item);
+                                return (
                                 <div key={item.id} className="p-3.5 bg-white rounded-3xl border border-gray-100 card-shadow relative transition-all">
                                     <div className="flex gap-3">
                                         {/* 商品圖片 (點擊放大檢視與下載) */}
@@ -692,12 +869,9 @@
                                                     <Icon name="image" size={24} />
                                                 </div>
                                             )}
-                                            {item.tag === '特價' && (
-                                                <span className="absolute top-1 left-1 bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-md shadow">特價</span>
-                                            )}
                                         </div>
 
-                                        {/* 商品標題與操作 */}
+                                        {/* 商品標題、規格、價差摘要與操作 */}
                                         <div className="flex-1 min-w-0 flex flex-col justify-between">
                                             <div className="flex justify-between items-start gap-1">
                                                 <div className="min-w-0">
@@ -706,6 +880,11 @@
                                                         {item.unitValue && (
                                                             <span className="text-[10px] font-bold text-theme-700 bg-theme-50 px-1.5 py-0.5 rounded-md">
                                                                 {item.unitValue} {item.unitType || ''}
+                                                            </span>
+                                                        )}
+                                                        {diff > 0 && (
+                                                            <span className="text-[10px] font-black text-emerald-700 bg-emerald-100/80 px-1.5 py-0.5 rounded-md">
+                                                                省 ${Number(diff.toFixed(2))}
                                                             </span>
                                                         )}
                                                         {searchQuery.trim() && item.category && (
@@ -733,73 +912,84 @@
                                                 </div>
                                             </div>
 
-                                            {/* 價格比價行 */}
+                                            {/* 智能自動排榜：依價錢由平到貴自動標示 */}
                                             <div className="mt-2.5 space-y-1.5">
-                                                {/* 最平價 */}
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-[9px] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md shrink-0">最平</span>
-                                                    <select
-                                                        value={item.cheapestAt || ''}
-                                                        onChange={e => updateItem(item.id, { cheapestAt: e.target.value })}
-                                                        className="flex-1 min-w-0 text-[11px] font-bold text-gray-600 bg-gray-50 rounded-lg px-1.5 py-1 outline-none truncate"
-                                                    >
-                                                        <option value="">選擇超市</option>
-                                                        {currentSMs.map(s => <option key={s} value={s}>{s}</option>)}
-                                                    </select>
-                                                    <div className="flex items-center bg-emerald-50 text-emerald-700 rounded-lg px-2 py-1 w-16 shrink-0 font-black">
-                                                        <span className="text-[10px] mr-0.5">$</span>
-                                                        <input
-                                                            type="text"
-                                                            inputMode="decimal"
-                                                            placeholder="0"
-                                                            value={item.cheapestPrice || ''}
-                                                            onChange={e => updateItem(item.id, { cheapestPrice: e.target.value })}
-                                                            className="w-full text-[11px] text-right bg-transparent outline-none"
-                                                        />
-                                                    </div>
-                                                </div>
+                                                {sorted.map((entry, idx) => {
+                                                    const num = parseFloat(entry.price);
+                                                    const isValid = !isNaN(num) && num > 0;
+                                                    const isCheapest = isValid && validCount >= 2 && num === minPrice;
+                                                    const isMostExpensive = isValid && validCount >= 2 && num === maxPrice && maxPrice > minPrice;
+                                                    const isOnlyOne = isValid && validCount === 1;
 
-                                                {/* 最高價 */}
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="text-[9px] font-black text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-md shrink-0">最貴</span>
-                                                    <select
-                                                        value={item.mostExpensiveAt || ''}
-                                                        onChange={e => updateItem(item.id, { mostExpensiveAt: e.target.value })}
-                                                        className="flex-1 min-w-0 text-[11px] font-bold text-gray-600 bg-gray-50 rounded-lg px-1.5 py-1 outline-none truncate"
-                                                    >
-                                                        <option value="">選擇超市</option>
-                                                        {currentSMs.map(s => <option key={s} value={s}>{s}</option>)}
-                                                    </select>
-                                                    <div className="flex items-center bg-rose-50 text-rose-600 rounded-lg px-2 py-1 w-16 shrink-0 font-black">
-                                                        <span className="text-[10px] mr-0.5">$</span>
-                                                        <input
-                                                            type="text"
-                                                            inputMode="decimal"
-                                                            placeholder="0"
-                                                            value={item.mostExpensivePrice || ''}
-                                                            onChange={e => updateItem(item.id, { mostExpensivePrice: e.target.value })}
-                                                            className="w-full text-[11px] text-right bg-transparent outline-none"
-                                                        />
-                                                    </div>
-                                                </div>
+                                                    return (
+                                                        <div
+                                                            key={entry.id || idx}
+                                                            className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl border transition-all ${
+                                                                isCheapest ? 'bg-emerald-50/90 border-emerald-200' :
+                                                                isMostExpensive ? 'bg-rose-50/70 border-rose-100' :
+                                                                'bg-gray-50/90 border-gray-100'
+                                                            }`}
+                                                        >
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                {isCheapest && <span className="text-[9px] font-black bg-emerald-500 text-white px-1.5 py-0.5 rounded-md shrink-0">🏆 最平</span>}
+                                                                {isMostExpensive && <span className="text-[9px] font-black bg-rose-500 text-white px-1.5 py-0.5 rounded-md shrink-0">🔺 最貴</span>}
+                                                                {isOnlyOne && <span className="text-[9px] font-black bg-theme-100 text-theme-700 px-1.5 py-0.5 rounded-md shrink-0">目前</span>}
+                                                                {!isCheapest && !isMostExpensive && !isOnlyOne && <span className="text-[9px] font-bold bg-gray-200 text-gray-600 px-1.5 py-0.5 rounded-md shrink-0">#{idx + 1}</span>}
+                                                                <span className="text-xs font-bold text-gray-700 truncate">{entry.store || '未選超市'}</span>
+                                                                {entry.tag === '特價' && <span className="text-[9px] font-black text-amber-600 bg-amber-100 px-1 py-0.5 rounded shrink-0">🔥特價</span>}
+                                                            </div>
+                                                            <div className="flex items-center gap-1.5 shrink-0">
+                                                                <span className={`text-xs font-black ${
+                                                                    isCheapest ? 'text-emerald-700' :
+                                                                    isMostExpensive ? 'text-rose-600' :
+                                                                    'text-gray-700'
+                                                                }`}>
+                                                                    $ {entry.price || '0'}
+                                                                </span>
+                                                                <button
+                                                                    onClick={() => removeStorePrice(item, entry.id)}
+                                                                    className="text-gray-300 hover:text-rose-500 p-0.5 transition-colors"
+                                                                    title="移除此超市價錢"
+                                                                >
+                                                                    <Icon name="x" size={11} />
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                                {sorted.length === 0 && (
+                                                    <p className="text-[10px] text-gray-300 font-bold py-1">尚未記錄超市價錢</p>
+                                                )}
                                             </div>
+
+                                            {/* 快捷按鈕：為此商品新增他店價錢來比價 */}
+                                            <button
+                                                onClick={() => {
+                                                    setComparingItem(item);
+                                                    setNewPriceEntry({ store: '', price: '', tag: '原價' });
+                                                    setCompareScanStatus(null);
+                                                }}
+                                                className="mt-2.5 w-full py-1.5 rounded-xl border border-dashed border-theme-200 bg-theme-50/40 hover:bg-theme-50 text-theme-700 text-[11px] font-black flex items-center justify-center gap-1 active:scale-95 transition-all"
+                                            >
+                                                <span>＋ 新增他店價錢來比價</span>
+                                            </button>
                                         </div>
                                     </div>
                                 </div>
-                            ))}
+                                );
+                            })}
 
                             {filteredItems.length === 0 && (
-                                <div className="text-center py-20 text-gray-300 space-y-2">
-                                    <div className="w-12 h-12 rounded-full bg-gray-50 flex items-center justify-center mx-auto">
-                                        <Icon name="bag" size={22} />
-                                    </div>
-                                    <p className="text-xs font-bold">目前尚無商品，點右上角「＋」新增</p>
+                                <div className="text-center py-20 text-gray-300">
+                                    <p className="text-xs font-bold">
+                                        {searchQuery.trim() ? '找不到符合條件的商品' : '這個分類還沒有商品，點右上角「＋」新增吧！'}
+                                    </p>
                                 </div>
                             )}
                         </div>
                     </div>
 
-                    {/* ==================== 彈窗 1：新增商品 (含 AI 雙按鈕拍照/上傳) ==================== */}
+                    {/* ==================== 彈窗 1：新增商品 (支援 AI 多圖掃描 + 獨立商品封面照) ==================== */}
                     {modals.item && (
                         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                             <div className="bg-white w-full max-w-sm rounded-[2rem] p-6 shadow-2xl max-h-[90vh] overflow-y-auto animate-slide-up">
@@ -808,31 +998,51 @@
                                     <h3 className="text-lg font-black text-gray-800 italic">新增商品</h3>
                                 </div>
 
-                                {/* AI 智能掃描區塊 */}
+                                {/* 區塊 A：AI 多圖智能掃描區（僅用於掃描辨識，不覆蓋商品封面） */}
                                 <div className="p-4 rounded-3xl border-2 border-dashed border-theme-200 bg-theme-50/40 mb-4">
-                                    <div className="flex items-center gap-3 mb-3">
-                                        {newItem.imageUrl ? (
-                                            <img src={newItem.imageUrl} className="w-12 h-12 rounded-xl object-cover border border-theme-200 shrink-0 shadow-sm" />
-                                        ) : (
-                                            <div className="w-12 h-12 rounded-xl bg-theme-100/70 text-theme-600 flex items-center justify-center shrink-0">
-                                                <Icon name="sparkles" size={22} />
-                                            </div>
+                                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                                        <p className="text-xs font-black text-theme-700 flex items-center gap-1">
+                                            <Icon name="sparkles" size={14} /> AI 多圖掃描自動填入
+                                        </p>
+                                        {scanImages.length > 0 && (
+                                            <button
+                                                onClick={() => { setScanImages([]); setScanStatus(null); }}
+                                                className="text-[10px] font-bold text-gray-400 hover:text-rose-500"
+                                            >
+                                                清空 ({scanImages.length})
+                                            </button>
                                         )}
-                                        <div className="min-w-0">
-                                            <p className="text-xs font-black text-theme-700 flex items-center gap-1">
-                                                <Icon name="sparkles" size={13} /> AI 智能掃描自動填入
-                                            </p>
-                                            <p className="text-[10px] text-gray-500 font-medium mt-0.5 leading-snug">
-                                                拍攝或上傳商品包裝、價錢牌即可自動辨識
-                                            </p>
-                                        </div>
                                     </div>
+                                    <p className="text-[10px] text-gray-500 font-medium mb-3 leading-snug">
+                                        可分開拍包裝重量與價錢牌（支援多張，僅供掃描不影響封面照）
+                                    </p>
 
-                                    {/* 雙按鈕：立即拍照 / 相簿檔案 */}
-                                    <div className="grid grid-cols-2 gap-2.5">
-                                        <label className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl font-black text-xs cursor-pointer transition-all active:scale-95 ${isScanning ? 'opacity-50 pointer-events-none' : ''} btn-gradient text-white`}>
-                                            <Icon name="camera" size={15} />
-                                            <span>{isScanning ? '辨識中...' : '立即拍照'}</span>
+                                    {/* 已加入的掃描圖片預覽列 */}
+                                    {scanImages.length > 0 && (
+                                        <div className="flex gap-2 overflow-x-auto pb-2 mb-3">
+                                            {scanImages.map((imgUrl, idx) => (
+                                                <div key={idx} className="relative w-14 h-14 shrink-0 rounded-xl overflow-hidden border border-theme-200 bg-white shadow-sm">
+                                                    <img src={imgUrl} className="w-full h-full object-cover" />
+                                                    <button
+                                                        onClick={() => setScanImages(prev => prev.filter((_, i) => i !== idx))}
+                                                        className="absolute top-0.5 right-0.5 w-4 h-4 bg-black/60 text-white rounded-full flex items-center justify-center"
+                                                        title="移除此張掃描圖"
+                                                    >
+                                                        <Icon name="x" size={10} />
+                                                    </button>
+                                                    <span className="absolute bottom-0 left-0 right-0 bg-black/45 text-white text-[8px] font-bold text-center">
+                                                        圖 {idx + 1}
+                                                    </span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {/* 加入掃描圖片按鈕：拍照 / 多選相簿 */}
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <label className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-black text-xs cursor-pointer transition-all active:scale-95 border border-theme-200 bg-white text-theme-700 hover:bg-theme-50 ${isScanning ? 'opacity-50 pointer-events-none' : ''}`}>
+                                            <Icon name="camera" size={14} />
+                                            <span>拍掃描照</span>
                                             <input
                                                 type="file"
                                                 accept="image/*"
@@ -840,32 +1050,45 @@
                                                 className="hidden"
                                                 disabled={isScanning}
                                                 onChange={e => handleImg(e, url => {
-                                                    setNewItem(prev => ({ ...prev, imageUrl: url }));
-                                                    scanProductWithAI(url);
+                                                    setScanImages(prev => [...prev, url]);
+                                                    setScanStatus(null);
                                                 })}
                                             />
                                         </label>
 
-                                        <label className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl font-black text-xs cursor-pointer transition-all active:scale-95 border-2 border-theme-200 bg-white text-theme-700 hover:bg-theme-50 ${isScanning ? 'opacity-50 pointer-events-none' : ''}`}>
-                                            <Icon name="upload" size={15} />
-                                            <span>相簿 / 檔案</span>
+                                        <label className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-black text-xs cursor-pointer transition-all active:scale-95 border border-theme-200 bg-white text-theme-700 hover:bg-theme-50 ${isScanning ? 'opacity-50 pointer-events-none' : ''}`}>
+                                            <Icon name="upload" size={14} />
+                                            <span>選多張圖</span>
                                             <input
                                                 type="file"
                                                 accept="image/*"
+                                                multiple
                                                 className="hidden"
                                                 disabled={isScanning}
-                                                onChange={e => handleImg(e, url => {
-                                                    setNewItem(prev => ({ ...prev, imageUrl: url }));
-                                                    scanProductWithAI(url);
+                                                onChange={e => handleMultiImgs(e, urls => {
+                                                    setScanImages(prev => [...prev, ...urls]);
+                                                    setScanStatus(null);
                                                 })}
                                             />
                                         </label>
                                     </div>
+
+                                    {/* 觸發多圖綜合掃描按鈕 */}
+                                    {scanImages.length > 0 && (
+                                        <button
+                                            onClick={() => scanProductWithAI(scanImages)}
+                                            disabled={isScanning}
+                                            className={`w-full mt-2.5 py-2.5 btn-gradient text-white rounded-2xl font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all ${isScanning ? 'opacity-60' : ''}`}
+                                        >
+                                            <Icon name="sparkles" size={14} />
+                                            <span>{isScanning ? 'AI 正在綜合辨識中...' : `開始 AI 綜合掃描 (${scanImages.length} 張)`}</span>
+                                        </button>
+                                    )}
                                 </div>
 
-                                {/* AI 掃描結果狀態提示 */}
+                                {/* AI 辨識狀態提示 */}
                                 {scanStatus && (
-                                    <div className={`mb-4 p-3 rounded-2xl text-[11px] font-bold leading-relaxed text-center ${
+                                    <div className={`mb-4 p-3 rounded-2xl text-xs font-bold text-center leading-relaxed ${
                                         scanStatus.type === 'error' ? 'bg-rose-50 text-rose-600' :
                                         scanStatus.type === 'success' ? 'bg-emerald-50 text-emerald-700' :
                                         'bg-theme-50 text-theme-700 animate-pulse'
@@ -876,6 +1099,50 @@
 
                                 {/* 商品表單欄位 */}
                                 <div className="space-y-3">
+                                    {/* 區塊 B：獨立商品封面圖片上傳區 */}
+                                    <div className="p-3 bg-gray-50 rounded-2xl border border-gray-100">
+                                        <label className="text-[10px] font-bold text-gray-400 block mb-2">商品封面圖片（顯示於列表，另行拍攝或上傳）</label>
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-14 h-14 rounded-xl bg-white border border-gray-200 overflow-hidden shrink-0 relative flex items-center justify-center text-gray-300">
+                                                {newItem.imageUrl ? (
+                                                    <React.Fragment>
+                                                        <img src={newItem.imageUrl} className="w-full h-full object-cover" />
+                                                        <button
+                                                            onClick={() => setNewItem(prev => ({ ...prev, imageUrl: '' }))}
+                                                            className="absolute top-0.5 right-0.5 w-4 h-4 bg-black/60 text-white rounded-full flex items-center justify-center"
+                                                            title="移除封面圖片"
+                                                        >
+                                                            <Icon name="x" size={10} />
+                                                        </button>
+                                                    </React.Fragment>
+                                                ) : (
+                                                    <Icon name="image" size={20} />
+                                                )}
+                                            </div>
+                                            <div className="flex-1 grid grid-cols-2 gap-2">
+                                                <label className="flex items-center justify-center gap-1 py-2.5 bg-white border border-gray-200 hover:border-theme-400 text-gray-700 rounded-xl text-[11px] font-black cursor-pointer active:scale-95 transition-all">
+                                                    <Icon name="camera" size={13} /> 拍封面
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        capture="environment"
+                                                        className="hidden"
+                                                        onChange={e => handleImg(e, url => setNewItem(prev => ({ ...prev, imageUrl: url })))}
+                                                    />
+                                                </label>
+                                                <label className="flex items-center justify-center gap-1 py-2.5 bg-white border border-gray-200 hover:border-theme-400 text-gray-700 rounded-xl text-[11px] font-black cursor-pointer active:scale-95 transition-all">
+                                                    <Icon name="upload" size={13} /> 選相簿
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        className="hidden"
+                                                        onChange={e => handleImg(e, url => setNewItem(prev => ({ ...prev, imageUrl: url })))}
+                                                    />
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+
                                     <div>
                                         <label className="text-[10px] font-bold text-gray-400 ml-1">商品名稱</label>
                                         <input
@@ -886,7 +1153,6 @@
                                             className="w-full mt-1 p-3.5 bg-gray-50 rounded-2xl text-sm font-bold outline-none border-2 border-transparent focus:border-theme-500"
                                         />
                                     </div>
-
                                     <div className="grid grid-cols-2 gap-2.5">
                                         <div>
                                             <label className="text-[10px] font-bold text-gray-400 ml-1">分類</label>
@@ -910,7 +1176,6 @@
                                             </select>
                                         </div>
                                     </div>
-
                                     <div className="grid grid-cols-3 gap-2.5">
                                         <div className="col-span-2">
                                             <label className="text-[10px] font-bold text-gray-400 ml-1">容量/數量</label>
@@ -934,7 +1199,6 @@
                                             </select>
                                         </div>
                                     </div>
-
                                     <div className="grid grid-cols-2 gap-2.5">
                                         <div>
                                             <label className="text-[10px] font-bold text-gray-400 ml-1">選擇超市</label>
@@ -955,11 +1219,39 @@
                                                 placeholder="0"
                                                 value={newItem.cheapestPrice}
                                                 onChange={e => setNewItem({ ...newItem, cheapestPrice: e.target.value })}
-                                                className="w-full mt-1 p-3 bg-gray-50 rounded-2xl text-sm font-bold outline-none"
+                                                className="w-full mt-1 p-3 bg-gray-50 rounded-2xl text-sm font-black outline-none"
                                             />
                                         </div>
                                     </div>
                                 </div>
+
+                                {/* 智能防重複：偵測到已有類似商品時提供一鍵合併比價 */}
+                                {similarExistingItems.length > 0 && (
+                                    <div className="mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200">
+                                        <p className="text-[11px] font-black text-amber-800 mb-2">
+                                            💡 發現已有類似商品，要直接合併進去比價嗎？
+                                        </p>
+                                        <div className="space-y-1.5">
+                                            {similarExistingItems.map(existing => (
+                                                <button
+                                                    key={existing.id}
+                                                    onClick={async () => {
+                                                        await upsertStorePrice(existing, {
+                                                            store: newItem.cheapestAt || '未選超市',
+                                                            price: newItem.cheapestPrice || '',
+                                                            tag: newItem.tag || '原價'
+                                                        });
+                                                        setModals({ ...modals, item: false });
+                                                    }}
+                                                    className="w-full py-2 px-3 bg-white hover:bg-amber-100/60 text-amber-900 rounded-xl text-xs font-black flex items-center justify-between border border-amber-200 transition-all active:scale-95"
+                                                >
+                                                    <span className="truncate pr-2">合併到：{existing.name}</span>
+                                                    <span className="text-[10px] text-amber-600 shrink-0">＋加入比價</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                )}
 
                                 <div className="flex gap-3 mt-6">
                                     <button
@@ -972,7 +1264,123 @@
                                         onClick={addItem}
                                         className="flex-1 py-3.5 btn-gradient text-white rounded-2xl font-black text-sm active:scale-95 transition-all"
                                     >
-                                        確認
+                                        建為新商品
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ==================== 彈窗 8：為同一商品新增他店比價 ==================== */}
+                    {comparingItem && (
+                        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                            <div className="bg-white w-full max-w-sm rounded-[2rem] p-6 shadow-2xl max-h-[90vh] overflow-y-auto animate-slide-up">
+                                <div className="flex justify-between items-start mb-4">
+                                    <div className="min-w-0 pr-2">
+                                        <p className="text-[10px] font-black text-theme-600 uppercase tracking-wider">新增他店比價</p>
+                                        <h3 className="text-base font-black text-gray-800 truncate mt-0.5">{comparingItem.name}</h3>
+                                    </div>
+                                    <button onClick={() => setComparingItem(null)} className="p-1.5 text-gray-400 hover:text-gray-600">
+                                        <Icon name="x" size={18} />
+                                    </button>
+                                </div>
+
+                                {/* AI 掃描他店價錢牌 */}
+                                <div className="p-3.5 rounded-2xl border-2 border-dashed border-theme-200 bg-theme-50/40 mb-4">
+                                    <p className="text-[11px] font-black text-theme-700 flex items-center gap-1 mb-2.5">
+                                        <Icon name="sparkles" size={13} /> AI 掃描價錢牌自動填價
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <label className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-black text-xs cursor-pointer transition-all active:scale-95 ${isCompareScanning ? 'opacity-50 pointer-events-none' : ''} btn-gradient text-white`}>
+                                            <Icon name="camera" size={14} />
+                                            <span>{isCompareScanning ? '掃描中...' : '拍價錢牌'}</span>
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                capture="environment"
+                                                className="hidden"
+                                                disabled={isCompareScanning}
+                                                onChange={e => handleImg(e, url => scanPriceTagWithAI(url))}
+                                            />
+                                        </label>
+                                        <label className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl font-black text-xs cursor-pointer transition-all active:scale-95 border border-theme-200 bg-white text-theme-700 ${isCompareScanning ? 'opacity-50 pointer-events-none' : ''}`}>
+                                            <Icon name="upload" size={14} />
+                                            <span>相簿 / 檔案</span>
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                className="hidden"
+                                                disabled={isCompareScanning}
+                                                onChange={e => handleImg(e, url => scanPriceTagWithAI(url))}
+                                            />
+                                        </label>
+                                    </div>
+                                </div>
+
+                                {compareScanStatus && (
+                                    <div className={`mb-4 p-2.5 rounded-xl text-[11px] font-bold text-center ${
+                                        compareScanStatus.type === 'error' ? 'bg-rose-50 text-rose-600' :
+                                        compareScanStatus.type === 'success' ? 'bg-emerald-50 text-emerald-700' :
+                                        'bg-theme-50 text-theme-700 animate-pulse'
+                                    }`}>
+                                        {compareScanStatus.text}
+                                    </div>
+                                )}
+
+                                <div className="space-y-3">
+                                    <div>
+                                        <label className="text-[10px] font-bold text-gray-400 ml-1">選擇超市</label>
+                                        <select
+                                            value={newPriceEntry.store}
+                                            onChange={e => setNewPriceEntry({ ...newPriceEntry, store: e.target.value })}
+                                            className="w-full mt-1 p-3.5 bg-gray-50 rounded-2xl text-sm font-bold outline-none"
+                                        >
+                                            <option value="">請選擇超市</option>
+                                            {currentSMs.map(s => <option key={s} value={s}>{s}</option>)}
+                                        </select>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2.5">
+                                        <div>
+                                            <label className="text-[10px] font-bold text-gray-400 ml-1">價錢 ($)</label>
+                                            <input
+                                                type="text"
+                                                inputMode="decimal"
+                                                placeholder="例：9.9"
+                                                value={newPriceEntry.price}
+                                                onChange={e => setNewPriceEntry({ ...newPriceEntry, price: e.target.value })}
+                                                className="w-full mt-1 p-3.5 bg-gray-50 rounded-2xl text-sm font-black outline-none border-2 border-transparent focus:border-theme-500"
+                                            />
+                                        </div>
+                                        <div>
+                                            <label className="text-[10px] font-bold text-gray-400 ml-1">標籤</label>
+                                            <select
+                                                value={newPriceEntry.tag}
+                                                onChange={e => setNewPriceEntry({ ...newPriceEntry, tag: e.target.value })}
+                                                className="w-full mt-1 p-3.5 bg-gray-50 rounded-2xl text-xs font-bold outline-none"
+                                            >
+                                                <option value="原價">原價</option>
+                                                <option value="特價">🔥 特價</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="flex gap-3 mt-6">
+                                    <button
+                                        onClick={() => setComparingItem(null)}
+                                        className="flex-1 py-3.5 text-gray-400 font-black text-sm"
+                                    >
+                                        取消
+                                    </button>
+                                    <button
+                                        onClick={async () => {
+                                            if (!newPriceEntry.price.trim()) return;
+                                            await upsertStorePrice(comparingItem, newPriceEntry);
+                                            setComparingItem(null);
+                                        }}
+                                        className="flex-1 py-3.5 btn-gradient text-white rounded-2xl font-black text-sm active:scale-95 transition-all"
+                                    >
+                                        加入自動排榜
                                     </button>
                                 </div>
                             </div>
