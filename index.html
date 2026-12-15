@@ -314,9 +314,14 @@
                 e.target.value = '';
             };
 
-            // AI 拍照/上傳自動掃描辨識商品資訊 (使用 Gemini API)
+            // AI 拍照/上傳自動掃描辨識商品資訊 (使用 Gemini API，支援自動備援與詳細錯誤診斷)
             const scanProductWithAI = async (dataUrl) => {
                 const apiKey = geminiApiKey.trim();
+                if (!apiKey) {
+                    setScanStatus({ type: 'error', text: '⚠️ 尚未設定金鑰！請先點左下角「⚙️ 設定」貼上你的 Gemini API Key。' });
+                    return;
+                }
+
                 setIsScanning(true);
                 setScanStatus({ type: 'info', text: '✨ AI 正在掃描辨識商品資料...' });
 
@@ -358,30 +363,46 @@
                         }
                     };
 
-                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-
+                    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
                     let result = null;
-                    const delays = [1000, 2000];
-                    for (let attempt = 0; attempt <= delays.length; attempt++) {
+                    let lastError = null;
+
+                    for (const model of models) {
+                        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
                         try {
                             const response = await fetch(apiUrl, {
                                 method: 'POST',
                                 headers: { 'Content-Type': 'application/json' },
                                 body: JSON.stringify(payload)
                             });
+
                             if (!response.ok) {
-                                if ((response.status === 400 || response.status === 403) && !apiKey) {
-                                    throw new Error('NO_API_KEY');
+                                let errDetail = `HTTP ${response.status}`;
+                                try {
+                                    const errJson = await response.json();
+                                    if (errJson?.error?.message) errDetail = errJson.error.message;
+                                } catch (e) {}
+
+                                // 若是模型不存在 (404)，自動嘗試下一個備援模型
+                                if (response.status === 404) {
+                                    lastError = new Error(errDetail);
+                                    continue;
                                 }
-                                throw new Error(`HTTP ${response.status}`);
+                                throw new Error(errDetail);
                             }
+
                             result = await response.json();
                             break;
                         } catch (err) {
-                            if (err.message === 'NO_API_KEY' || attempt === delays.length) throw err;
-                            await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+                            lastError = err;
+                            // 若屬於明確的地區、金鑰或額度錯誤，直接跳出不必換模型
+                            if (err.message.includes('location') || err.message.includes('API key') || err.message.includes('API_KEY') || err.message.includes('quota')) {
+                                throw err;
+                            }
                         }
                     }
+
+                    if (!result) throw lastError || new Error('無法連線至 AI 伺服器');
 
                     const text = result?.candidates?.[0]?.content?.parts?.[0]?.text;
                     if (!text) throw new Error('無法解析辨識結果');
@@ -403,10 +424,15 @@
 
                     setScanStatus({ type: 'success', text: '✨ AI 辨識完成！已自動填入資料，請確認內容。' });
                 } catch (err) {
-                    if (err.message === 'NO_API_KEY') {
-                        setScanStatus({ type: 'error', text: '請先點擊左下角「⚙️ 設定」填入你的 Gemini API Key 才能啟用 AI 掃描喔！' });
+                    const msg = String(err.message || '');
+                    if (msg.toLowerCase().includes('location is not supported') || msg.includes('FAILED_PRECONDITION')) {
+                        setScanStatus({ type: 'error', text: '🌍 地區限制：Google 目前限制澳門/香港 IP 直連 AI，請開啟 VPN（如台灣/新加坡/美國）後再試！' });
+                    } else if (msg.includes('API key not valid') || msg.includes('API_KEY_INVALID')) {
+                        setScanStatus({ type: 'error', text: '🔑 API Key 無效：請檢查左下角「⚙️ 設定」裡的金鑰是否複製完整。' });
+                    } else if (msg.toLowerCase().includes('quota') || msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+                        setScanStatus({ type: 'error', text: '⏳ 免費額度暫時達上限，請稍等一下再試。' });
                     } else {
-                        setScanStatus({ type: 'error', text: '辨識失敗，請檢查設定裡的 API Key 是否正確，或手動填寫。' });
+                        setScanStatus({ type: 'error', text: `辨識失敗 (${msg})，請確認網路或手動填寫。` });
                     }
                 } finally {
                     setIsScanning(false);
@@ -754,7 +780,7 @@
                             </div>
 
                             {scanStatus && (
-                                <div className={`text-xs font-black px-4 py-2.5 rounded-2xl text-center ${scanStatus.type === 'success' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : scanStatus.type === 'error' ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-theme-50 text-theme-600'}`}>
+                                <div className={`text-xs font-black px-4 py-2.5 rounded-2xl text-center leading-relaxed ${scanStatus.type === 'success' ? 'bg-emerald-50 text-emerald-600 border border-emerald-100' : scanStatus.type === 'error' ? 'bg-red-50 text-red-500 border border-red-100' : 'bg-theme-50 text-theme-600'}`}>
                                     {scanStatus.text}
                                 </div>
                             )}
