@@ -61,8 +61,6 @@
         // ==========================================
         const SUPABASE_URL = 'https://siuscisvwomjwhcspuzz.supabase.co';
         const SUPABASE_KEY = 'sb_publishable_7xnR-m9GdEhimbR6RR_Jlw_mcS-eTlr';
-        const OLD_FIREBASE_PROJECT = 'mihou-supermarket-app';
-        const OLD_FIREBASE_KEY = 'AIzaSyDK_xqI98PX4JpfXzo6tIh2V5Q7C8eH-w4';
 
         const safeStorage = {
             get: (key, fallback = '') => {
@@ -131,25 +129,6 @@
             }
             const text = await res.text();
             return text ? JSON.parse(text) : null;
-        };
-
-        // 解析舊版 Firestore REST API 資料格式
-        const parseFsVal = (v) => {
-            if (!v || typeof v !== 'object') return null;
-            if ('stringValue' in v) return v.stringValue;
-            if ('integerValue' in v) return Number(v.integerValue);
-            if ('doubleValue' in v) return Number(v.doubleValue);
-            if ('booleanValue' in v) return v.booleanValue;
-            if ('nullValue' in v) return null;
-            if ('timestampValue' in v) return v.timestampValue;
-            if ('arrayValue' in v) return (v.arrayValue.values || []).map(parseFsVal);
-            if ('mapValue' in v) {
-                const obj = {};
-                const fields = v.mapValue.fields || {};
-                Object.keys(fields).forEach(k => { obj[k] = parseFsVal(fields[k]); });
-                return obj;
-            }
-            return null;
         };
 
         // ==========================================
@@ -604,9 +583,6 @@
             const [previewImage, setPreviewImage] = useState(null);
             const [toastMsg, setToastMsg] = useState('');
 
-            const [isMigrating, setIsMigrating] = useState(false);
-            const [migrateStatus, setMigrateStatus] = useState('');
-
             const showToast = useCallback((msg) => {
                 setToastMsg(msg);
                 setTimeout(() => setToastMsg(''), 2600);
@@ -633,75 +609,53 @@
             }, [activeTheme]);
 
             // ==========================================
-            // 6. Supabase 雲端資料同步
+            // 6. Supabase 雲端資料即時同步與讀寫（內地免翻牆直連）
             // ==========================================
-            const fetchCloudData = useCallback(async () => {
+            const loadFromCloud = useCallback(async () => {
                 try {
-                    const [settingsRows, itemRows] = await Promise.all([
-                        sbRequest('settings?id=eq.config&select=*'),
-                        sbRequest('items?select=*&order=created_at.desc')
+                    const [itemRows, settingRows] = await Promise.all([
+                        sbRequest('items?select=*'),
+                        sbRequest('settings?id=eq.config&select=*')
                     ]);
-
-                    if (Array.isArray(settingsRows) && settingsRows.length > 0 && settingsRows[0].data) {
-                        const cfg = settingsRows[0].data;
-                        if (cfg.supermarkets && Object.keys(cfg.supermarkets).length > 0) {
-                            const mergedSm = { ...DEFAULT_SUPERMARKETS, ...cfg.supermarkets };
-                            setSupermarketsMap(mergedSm);
-                            safeStorage.setJson('mihou_sm_cache', mergedSm);
-                        }
-                        if (Array.isArray(cfg.categories) && cfg.categories.length > 0) {
-                            const normalizedCats = cfg.categories.map(c =>
-                                typeof c === 'string' ? { id: c, name: c, icon: 'tag' } : c
-                            );
-                            setCategoryList(normalizedCats);
-                            safeStorage.setJson('mihou_cat_cache', normalizedCats);
-                        }
-                    }
 
                     if (Array.isArray(itemRows)) {
                         const parsedItems = itemRows
-                            .filter(r => r && r.data)
-                            .map(r => ({ ...r.data, id: r.id }));
+                            .map(row => (row && row.data && typeof row.data === 'object' ? { ...row.data, id: row.id } : row))
+                            .filter(Boolean);
                         setItems(parsedItems);
                         safeStorage.setJson('mihou_items_cache', parsedItems);
                     }
 
+                    if (Array.isArray(settingRows) && settingRows.length > 0) {
+                        const rawCfg = settingRows[0];
+                        const cfg = rawCfg && rawCfg.data && typeof rawCfg.data === 'object' ? rawCfg.data : rawCfg;
+                        if (cfg.supermarkets && typeof cfg.supermarkets === 'object') {
+                            setSupermarketsMap(cfg.supermarkets);
+                            safeStorage.setJson('mihou_sm_cache', cfg.supermarkets);
+                        }
+                        if (Array.isArray(cfg.categories) && cfg.categories.length > 0) {
+                            setCategoryList(cfg.categories);
+                            safeStorage.setJson('mihou_cat_cache', cfg.categories);
+                        }
+                    }
+
                     setCloudOnline(true);
                 } catch (err) {
-                    console.warn('Supabase sync fallback to local cache:', err);
+                    console.error('Supabase 雲端同步異常:', err);
                     setCloudOnline(false);
                 }
             }, []);
 
             useEffect(() => {
-                fetchCloudData();
-                const timer = setInterval(fetchCloudData, 10000);
+                loadFromCloud();
+                const timer = setInterval(loadFromCloud, 10000);
                 return () => clearInterval(timer);
-            }, [fetchCloudData]);
-
-            const saveSettingsPatch = async (patch) => {
-                const nextCfg = {
-                    supermarkets: patch.supermarkets || supermarketsMap,
-                    categories: patch.categories || categoryList
-                };
-                safeStorage.setJson('mihou_sm_cache', nextCfg.supermarkets);
-                safeStorage.setJson('mihou_cat_cache', nextCfg.categories);
-                try {
-                    await sbRequest('settings?on_conflict=id', {
-                        method: 'POST',
-                        headers: { 'Prefer': 'resolution=merge-duplicates' },
-                        body: JSON.stringify({ id: 'config', data: nextCfg })
-                    });
-                    setCloudOnline(true);
-                } catch (err) {
-                    console.warn('Save settings error:', err);
-                }
-            };
+            }, [loadFromCloud]);
 
             const saveItemToDb = async (itemObj) => {
                 setItems(prev => {
-                    const exists = prev.some(x => x.id === itemObj.id);
-                    const next = exists ? prev.map(x => x.id === itemObj.id ? itemObj : x) : [itemObj, ...prev];
+                    const exists = prev.some(i => i.id === itemObj.id);
+                    const next = exists ? prev.map(i => (i.id === itemObj.id ? itemObj : i)) : [itemObj, ...prev];
                     safeStorage.setJson('mihou_items_cache', next);
                     return next;
                 });
@@ -713,75 +667,56 @@
                     });
                     setCloudOnline(true);
                 } catch (err) {
-                    console.warn('Save item error:', err);
-                    showToast('⚠️ 雲端暫時離線，已先存於本機');
+                    console.error('儲存商品至 Supabase 失敗:', err);
+                    setCloudOnline(false);
+                    showToast('⚠️ 雲端暫時離線，已先暫存本機');
                 }
             };
 
             const deleteItemInDb = async (id) => {
                 setItems(prev => {
-                    const next = prev.filter(x => x.id !== id);
+                    const next = prev.filter(i => i.id !== id);
                     safeStorage.setJson('mihou_items_cache', next);
                     return next;
                 });
                 try {
-                    await sbRequest(`items?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
-                    showToast('🗑️ 已刪除商品');
+                    await sbRequest(`items?id=eq.${encodeURIComponent(id)}`, {
+                        method: 'DELETE'
+                    });
+                    setCloudOnline(true);
+                    showToast('已刪除商品');
                 } catch (err) {
-                    console.warn('Delete item error:', err);
+                    console.error('刪除 Supabase 商品失敗:', err);
+                    setCloudOnline(false);
                 }
             };
 
-            // ==========================================
-            // 7. 一鍵從舊版 Firebase 搬家商品至 Supabase
-            // ==========================================
-            const handleMigrateFromFirebase = async () => {
-                setIsMigrating(true);
-                setMigrateStatus('正在連線舊版資料庫讀取商品...');
+            const saveSettingsPatch = async (patch) => {
+                const nextSettings = {
+                    supermarkets: patch.supermarkets || supermarketsMap,
+                    categories: patch.categories || categoryList
+                };
+                if (patch.supermarkets) safeStorage.setJson('mihou_sm_cache', patch.supermarkets);
+                if (patch.categories) safeStorage.setJson('mihou_cat_cache', patch.categories);
                 try {
-                    const fsUrl = `https://firestore.googleapis.com/v1/projects/${OLD_FIREBASE_PROJECT}/databases/(default)/documents/artifacts/${OLD_FIREBASE_PROJECT}/public/data/items?pageSize=300&key=${OLD_FIREBASE_KEY}`;
-                    const res = await fetch(fsUrl);
-                    if (!res.ok) throw new Error('無法讀取舊版資料庫（請確認目前網路可連 Google）');
-                    const json = await res.json();
-                    const docs = json.documents || [];
-                    if (docs.length === 0) {
-                        setMigrateStatus('舊版資料庫裡沒有找到商品資料。');
-                        setIsMigrating(false);
-                        return;
-                    }
-
-                    let count = 0;
-                    for (const d of docs) {
-                        const docId = d.name.split('/').pop();
-                        const parsed = parseFsVal({ mapValue: { fields: d.fields || {} } }) || {};
-                        const migratedItem = {
-                            ...parsed,
-                            id: docId,
-                            region: parsed.region || '澳門',
-                            prices: normalizePrices(parsed)
-                        };
-                        await sbRequest('items?on_conflict=id', {
-                            method: 'POST',
-                            headers: { 'Prefer': 'resolution=merge-duplicates' },
-                            body: JSON.stringify({ id: docId, data: migratedItem })
-                        });
-                        count++;
-                    }
-                    await fetchCloudData();
-                    setMigrateStatus(`✅ 搬家完成！共成功匯入 ${count} 項商品。`);
-                    showToast(`✅ 成功搬家 ${count} 項商品`);
+                    await sbRequest('settings?on_conflict=id', {
+                        method: 'POST',
+                        headers: { 'Prefer': 'resolution=merge-duplicates' },
+                        body: JSON.stringify({ id: 'config', data: nextSettings })
+                    });
+                    setCloudOnline(true);
                 } catch (err) {
-                    setMigrateStatus(`❌ 搬家失敗：${err.message || '網路異常'}`);
-                } finally {
-                    setIsMigrating(false);
+                    console.error('儲存設定至 Supabase 失敗:', err);
+                    setCloudOnline(false);
                 }
             };
 
             // ==========================================
-            // 8. AI 拍照掃描（自動適配 Netlify / Vercel 美國中轉通道）
+            // 7. AI 拍照掃描（自動適配 Netlify / Vercel 美國中轉通道）
             // ==========================================
             const callGeminiApi = async (promptText, base64Images) => {
-                const model = 'gemini-2.5-flash';
+                // 使用 Google 最新指定的模型，並保留備援模型清單
+                const candidateModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite'];
                 const parts = [{ text: promptText }];
                 base64Images.forEach(dataUrl => {
                     const [meta, b64] = dataUrl.split(',');
@@ -794,37 +729,49 @@
                 };
 
                 const host = window.location.hostname || '';
-                let res;
-                if (host.includes('netlify.app')) {
-                    res = await fetch('/.netlify/functions/gemini', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ apiKey: geminiApiKey, model, payload })
-                    });
-                } else if (host.includes('vercel.app')) {
-                    res = await fetch('/api/gemini', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ apiKey: geminiApiKey, model, payload })
-                    });
-                } else {
-                    if (!geminiApiKey) throw new Error('請先在左下角「⚙️ 設定」填寫 Gemini API Key');
-                    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiApiKey)}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload)
-                    });
+                let lastError = null;
+
+                for (const model of candidateModels) {
+                    let res;
+                    if (host.includes('netlify.app')) {
+                        res = await fetch('/.netlify/functions/gemini', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ apiKey: geminiApiKey, model, payload })
+                        });
+                    } else if (host.includes('vercel.app')) {
+                        res = await fetch('/api/gemini', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ apiKey: geminiApiKey, model, payload })
+                        });
+                    } else {
+                        if (!geminiApiKey) throw new Error('請先在左下角「⚙️ 設定」填寫 Gemini API Key');
+                        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiApiKey)}`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                    }
+
+                    const data = await res.json();
+                    if (!res.ok || data.error) {
+                        const msg = data?.error?.message || `HTTP ${res.status}`;
+                        if (msg === 'MISSING_API_KEY') throw new Error('尚未設定 Gemini API Key，請先於「⚙️ 設定」填寫');
+                        lastError = new Error(msg);
+                        // 若為模型不支援或找不到，自動嘗試下一個備援模型
+                        if (/not found|no longer available|not supported/i.test(msg)) {
+                            continue;
+                        }
+                        throw lastError;
+                    }
+
+                    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+                    const cleanJson = rawText.replace(/```json|```/g, '').trim();
+                    return JSON.parse(cleanJson);
                 }
 
-                const data = await res.json();
-                if (!res.ok || data.error) {
-                    const msg = data?.error?.message || `HTTP ${res.status}`;
-                    if (msg === 'MISSING_API_KEY') throw new Error('尚未設定 Gemini API Key，請先於「⚙️ 設定」填寫');
-                    throw new Error(msg);
-                }
-                const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-                const cleanJson = rawText.replace(/```json|```/g, '').trim();
-                return JSON.parse(cleanJson);
+                throw lastError || new Error('AI 模型連線失敗，請稍後再試');
             };
 
             const handleAddScanFiles = async (e) => {
@@ -1250,7 +1197,7 @@
                             </div>
                             <div className="p-2 border-t border-gray-200/80 bg-gray-100">
                                 <button
-                                    onClick={() => { setMigrateStatus(''); setShowSettings(true); }}
+                                    onClick={() => setShowSettings(true)}
                                     className="w-full py-2.5 flex flex-col items-center justify-center gap-1 text-gray-500 hover:text-theme-600 rounded-xl hover:bg-white transition"
                                 >
                                     <Icon name="settings" className="w-5 h-5" />
@@ -1998,21 +1945,6 @@
                                     </button>
                                 </div>
 
-                                {/* 舊版 Firebase 資料一鍵搬家 */}
-                                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 space-y-2">
-                                    <label className="text-xs font-black text-amber-800 block">🚚 {t.migrateLabel}</label>
-                                    <button
-                                        onClick={handleMigrateFromFirebase}
-                                        disabled={isMigrating}
-                                        className="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-black shadow-sm active:scale-95 transition disabled:opacity-60"
-                                    >
-                                        {isMigrating ? t.migrating : t.migrateBtn}
-                                    </button>
-                                    {migrateStatus && (
-                                        <p className="text-[11px] font-bold text-amber-900 text-center">{migrateStatus}</p>
-                                    )}
-                                </div>
-
                                 {/* 語言切換 */}
                                 <div className="space-y-2">
                                     <label className="text-xs font-black text-gray-600">🌐 {t.langLabel} <span className="text-[10px] text-gray-400 font-normal">（本機獨立，不同步）</span></label>
@@ -2130,19 +2062,6 @@
                                             </span>
                                         ))}
                                     </div>
-                                </div>
-
-                                {/* 手動鎖定按鈕 */}
-                                <div className="pt-2 border-t border-gray-100">
-                                    <button
-                                        onClick={() => {
-                                            setShowSettings(false);
-                                            setIsUnlocked(false);
-                                        }}
-                                        className="w-full py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-black transition"
-                                    >
-                                        {t.lockNowBtn}
-                                    </button>
                                 </div>
                             </div>
                         </div>
