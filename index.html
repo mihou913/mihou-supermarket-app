@@ -66,7 +66,7 @@
         const OLD_FIREBASE_PROJECT = "mihou-supermarket-app";
         const OLD_FIREBASE_KEY = "AIzaSyDK_xqI98PX4JpfXzo6tIh2V5Q7C8eH-w4";
 
-        // 安全的本機儲存工具
+        // 安全的本機儲存工具（防止無痕或預覽環境報錯）
         const safeStorage = {
             get: (key, fallback = '') => {
                 try {
@@ -78,6 +78,17 @@
             },
             set: (key, val) => {
                 try { localStorage.setItem(key, val); } catch (e) {}
+            },
+            getJson: (key, fallback) => {
+                try {
+                    const raw = localStorage.getItem(key);
+                    return raw ? JSON.parse(raw) : fallback;
+                } catch (e) {
+                    return fallback;
+                }
+            },
+            setJson: (key, val) => {
+                try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
             }
         };
 
@@ -216,15 +227,20 @@
                 cloudLocal: '本機快取模式',
                 migrateLabel: '舊版資料搬家 (Firebase ➔ Supabase)',
                 migrateBtn: '📦 一鍵從舊版 Firebase 搬家商品過來',
-                migrating: '正在搬運舊資料中，請稍候...'
+                migrating: '正在搬運舊資料中，請稍候...',
+                lockSub: '私人專屬・請輸入通行密碼',
+                lockPlaceholder: '輸入通行密碼',
+                lockBtn: '驗證並進入',
+                lockError: '❌ 通行密碼錯誤，請重新輸入',
+                lockNowBtn: '🔒 立即鎖定 App（測試密碼鎖）'
             },
             'zh-Hans': {
                 appTitle: '米豪超市比价APP',
                 regions: { '澳門': '澳门地区', '香港': '香港地区', '中國內地': '中国内地' },
                 searchPlaceholder: '搜索商品名称或超市...',
                 itemsCount: '项',
-                emptyTitle: '目前暂无商品',
-                emptySub: '点击右上角“+”开始拍照记录吧！',
+                emptyTitle: '目前尚无商品',
+                emptySub: '点击右上角「+」开始拍照记录吧！',
                 cheapest: '🏆 最划算',
                 mostExpensive: '🔺 最贵',
                 saveUpTo: '最多省',
@@ -269,11 +285,11 @@
                 fontXLarge: '特大',
                 themeLabel: '主题风格',
                 apiKeyLabel: 'AI 拍照扫描密钥 (选填，若后台已设默认密钥可留空)',
-                apiKeySaved: '✅ 已设置个人密钥，仅安全保存在本手机中',
+                apiKeySaved: '✅ 已设置个人密钥，仅安全储存在此手机中',
                 apiKeyEmpty: '未填写个人密钥（将优先尝试使用服务器默认通道）',
                 catManageLabel: '分类管理',
                 newCatPh: '新增分类名称',
-                newStorePh: '输入超市名称（例：沃尔玛）',
+                newStorePh: '输入超市名称（例：山姆会员店）',
                 addBtn: '新增',
                 storePricesSection: '各超市报价列表（可直接修改）',
                 addPriceRow: '＋ 新增一笔报价',
@@ -283,58 +299,129 @@
                 cloudLocal: '本地缓存模式',
                 migrateLabel: '旧版数据搬家 (Firebase ➔ Supabase)',
                 migrateBtn: '📦 一键从旧版 Firebase 搬家商品过来',
-                migrating: '正在搬运旧数据中，请稍候...'
+                migrating: '正在搬运旧数据中，请稍候...',
+                lockSub: '私人专属・请输入通行密码',
+                lockPlaceholder: '输入通行密码',
+                lockBtn: '验证并进入',
+                lockError: '❌ 通行密码错误，请重新输入',
+                lockNowBtn: '🔒 立即锁定 App（测试密码锁）'
             }
         };
 
         // ==========================================
         // 3. 工具函式：圖片壓縮、單價換算、日期格式化
         // ==========================================
-        const compressImage = (file, maxSize = 800, quality = 0.72) => {
+        const compressImage = (file, maxSize = 600, quality = 0.72) => {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
+                reader.onerror = () => reject(new Error('讀取圖片失敗'));
                 reader.onload = (ev) => {
                     const img = new Image();
+                    img.onerror = () => reject(new Error('圖片格式無法解析'));
                     img.onload = () => {
                         const canvas = document.createElement('canvas');
-                        let w = img.width, h = img.height;
-                        if (w > h && w > maxSize) { h = Math.round(h * maxSize / w); w = maxSize; }
-                        else if (h >= w && h > maxSize) { w = Math.round(w * maxSize / h); h = maxSize; }
+                        let w = img.width;
+                        let h = img.height;
+                        if (w > h && w > maxSize) {
+                            h = Math.round((h * maxSize) / w);
+                            w = maxSize;
+                        } else if (h >= w && h > maxSize) {
+                            w = Math.round((w * maxSize) / h);
+                            h = maxSize;
+                        }
                         canvas.width = w;
                         canvas.height = h;
                         const ctx = canvas.getContext('2d');
                         ctx.drawImage(img, 0, 0, w, h);
                         resolve(canvas.toDataURL('image/jpeg', quality));
                     };
-                    img.onerror = reject;
                     img.src = ev.target.result;
                 };
-                reader.onerror = reject;
                 reader.readAsDataURL(file);
             });
         };
 
+        // 自動單位換算單價（統一以 100ml / 100g / 單個 進行公平排序與顯示）
+        const calcUnitPrice = (price, amount, unit) => {
+            const p = parseFloat(price);
+            const a = parseFloat(amount);
+            if (isNaN(p) || p <= 0) return { display: '', sortKey: Infinity };
+            if (isNaN(a) || a <= 0 || !unit) return { display: '', sortKey: p };
+
+            const u = String(unit).trim();
+            if (u === 'ml') {
+                const per100 = (p / a) * 100;
+                return { display: `$${per100.toFixed(2)} / 100ml`, sortKey: per100 };
+            }
+            if (u === 'L') {
+                const per100 = (p / (a * 1000)) * 100;
+                return { display: `$${per100.toFixed(2)} / 100ml`, sortKey: per100 };
+            }
+            if (u === 'g') {
+                const per100 = (p / a) * 100;
+                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
+            }
+            if (u === 'kg') {
+                const per100 = (p / (a * 1000)) * 100;
+                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
+            }
+            if (u === '斤') {
+                const per100 = (p / (a * 500)) * 100;
+                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
+            }
+            if (u === '磅') {
+                const per100 = (p / (a * 453.6)) * 100;
+                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
+            }
+            const perUnit = p / a;
+            return { display: `$${perUnit.toFixed(2)} / ${u}`, sortKey: perUnit };
+        };
+
+        // 相對日期顯示（超過 30 天標記舊價）
+        const formatRelativeDate = (ts, t) => {
+            if (!ts) return { text: t.today, isOld: false };
+            const diffDays = Math.floor((Date.now() - Number(ts)) / 86400000);
+            if (diffDays <= 0) return { text: t.today, isOld: false };
+            if (diffDays === 1) return { text: t.yesterday, isOld: false };
+            if (diffDays <= 30) return { text: `${diffDays}${t.daysAgo}`, isOld: false };
+            const d = new Date(Number(ts));
+            return { text: `${d.getMonth() + 1}/${d.getDate()}`, isOld: true };
+        };
+
+        // 相容舊版與新版價格陣列格式
         const normalizePrices = (item) => {
-            if (Array.isArray(item.prices)) return item.prices;
+            if (Array.isArray(item.prices)) {
+                return item.prices
+                    .filter(p => p && p.store && p.price !== '' && p.price !== undefined && p.price !== null)
+                    .map((p, idx) => ({
+                        id: p.id || `p-${idx}-${p.store}`,
+                        store: p.store,
+                        price: p.price,
+                        amount: p.amount || item.amount || '',
+                        unit: p.unit || item.unit || 'ml',
+                        tag: p.tag || '原價',
+                        updatedAt: p.updatedAt || item.updatedAt || Date.now()
+                    }));
+            }
             const list = [];
-            if (item.cheapestAt && parseFloat(item.cheapestPrice) > 0) {
+            if (item.cheapestAt && item.cheapestPrice) {
                 list.push({
-                    id: 'legacy-1',
+                    id: 'legacy-cheap',
                     store: item.cheapestAt,
-                    price: parseFloat(item.cheapestPrice),
+                    price: item.cheapestPrice,
                     amount: item.amount || '',
-                    unit: item.unit || '個',
-                    tag: item.tag || '原價',
+                    unit: item.unit || 'ml',
+                    tag: '原價',
                     updatedAt: item.updatedAt || Date.now()
                 });
             }
-            if (item.mostExpensiveAt && parseFloat(item.mostExpensivePrice) > 0) {
+            if (item.mostExpensiveAt && item.mostExpensivePrice && item.mostExpensiveAt !== item.cheapestAt) {
                 list.push({
-                    id: 'legacy-2',
+                    id: 'legacy-exp',
                     store: item.mostExpensiveAt,
-                    price: parseFloat(item.mostExpensivePrice),
+                    price: item.mostExpensivePrice,
                     amount: item.amount || '',
-                    unit: item.unit || '個',
+                    unit: item.unit || 'ml',
                     tag: '原價',
                     updatedAt: item.updatedAt || Date.now()
                 });
@@ -342,77 +429,37 @@
             return list;
         };
 
-        const calcUnitPrice = (priceVal, amountVal, unitVal) => {
-            const p = parseFloat(priceVal);
-            const a = parseFloat(amountVal);
-            if (!p || p <= 0) return { sortKey: Infinity, display: '' };
-            if (!a || a <= 0) return { sortKey: p, display: '' };
-
-            const u = (unitVal || '').trim();
-            if (u === 'ml') {
-                const per100 = (p / a) * 100;
-                return { sortKey: per100, display: `$${per100.toFixed(2)} / 100ml`, group: 'vol' };
-            }
-            if (u === 'L') {
-                const per100 = (p / (a * 1000)) * 100;
-                return { sortKey: per100, display: `$${per100.toFixed(2)} / 100ml`, group: 'vol' };
-            }
-            if (u === 'g') {
-                const per100 = (p / a) * 100;
-                return { sortKey: per100, display: `$${per100.toFixed(2)} / 100g`, group: 'wt' };
-            }
-            if (u === 'kg') {
-                const per100 = (p / (a * 1000)) * 100;
-                return { sortKey: per100, display: `$${per100.toFixed(2)} / 100g`, group: 'wt' };
-            }
-            if (u === '斤') {
-                const per100 = (p / (a * 500)) * 100;
-                return { sortKey: per100, display: `$${per100.toFixed(2)} / 100g`, group: 'wt' };
-            }
-            if (u === '磅') {
-                const per100 = (p / (a * 453.6)) * 100;
-                return { sortKey: per100, display: `$${per100.toFixed(2)} / 100g`, group: 'wt' };
-            }
-            const perUnit = p / a;
-            return { sortKey: perUnit, display: `$${perUnit.toFixed(2)} / ${u || '件'}`, group: u };
-        };
-
-        const formatRelativeDate = (ts, t) => {
-            if (!ts) return { text: t.today, isOld: false };
-            const now = new Date();
-            const d = new Date(ts);
-            const diffDays = Math.floor((now - d) / (1000 * 60 * 60 * 24));
-            const isOld = diffDays >= 30;
-            if (diffDays <= 0) return { text: t.today, isOld: false };
-            if (diffDays === 1) return { text: t.yesterday, isOld: false };
-            if (diffDays < 30) return { text: `${diffDays}${t.daysAgo}`, isOld: false };
-            const m = String(d.getMonth() + 1).padStart(2, '0');
-            const day = String(d.getDate()).padStart(2, '0');
-            return { text: `${m}/${day}`, isOld: true };
-        };
-
         // ==========================================
-        // 4. 簡潔內聯 SVG 圖示組件
+        // 4. 內建輕量 SVG 圖示元件（免依賴外部字體）
         // ==========================================
-        const Icon = ({ name, className = "w-5 h-5" }) => {
-            const props = { className, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "2", strokeLinecap: "round", strokeLinejoin: "round" };
+        const Icon = ({ name, className = 'w-5 h-5' }) => {
+            const props = {
+                className,
+                viewBox: '0 0 24 24',
+                fill: 'none',
+                stroke: 'currentColor',
+                strokeWidth: 2,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round'
+            };
             switch (name) {
-                case 'sparkles': return <svg {...props}><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>;
-                case 'coffee': return <svg {...props}><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg>;
+                case 'sparkles': return <svg {...props}><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>;
+                case 'coffee': return <svg {...props}><path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/></svg>;
                 case 'cookie': return <svg {...props}><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/></svg>;
+                case 'tag': return <svg {...props}><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>;
                 case 'bag': return <svg {...props}><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>;
-                case 'tag': return <svg {...props}><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>;
                 case 'search': return <svg {...props}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>;
-                case 'store': return <svg {...props}><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/></svg>;
-                case 'plus': return <svg {...props}><path d="M12 5v14"/><path d="M5 12h14"/></svg>;
-                case 'settings': return <svg {...props}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>;
-                case 'pencil': return <svg {...props}><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>;
+                case 'store': return <svg {...props}><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"/></svg>;
+                case 'plus': return <svg {...props}><path d="M5 12h14"/><path d="M12 5v14"/></svg>;
+                case 'settings': return <svg {...props}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>;
+                case 'pencil': return <svg {...props}><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>;
                 case 'trash': return <svg {...props}><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>;
                 case 'camera': return <svg {...props}><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>;
-                case 'upload': return <svg {...props}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>;
+                case 'upload': return <svg {...props}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>;
                 case 'mapPin': return <svg {...props}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
                 case 'x': return <svg {...props}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>;
                 case 'image': return <svg {...props}><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>;
+                case 'lock': return <svg {...props}><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
                 default: return <svg {...props}><circle cx="12" cy="12" r="10"/></svg>;
             }
         };
@@ -420,369 +467,280 @@
         // ==========================================
         // 5. 主應用程式
         // ==========================================
+        const APP_PASSCODE = '8';
+
         function App() {
             const [lang, setLang] = useState(() => safeStorage.get('mihou_lang', 'zh-Hant'));
             const [fontSizeMode, setFontSizeMode] = useState(() => safeStorage.get('mihou_font_size', 'normal'));
             const t = I18N[lang] || I18N['zh-Hant'];
 
-            const [cloudOnline, setCloudOnline] = useState(false);
-            const [isMigrating, setIsMigrating] = useState(false);
-            const [migrateStatus, setMigrateStatus] = useState('');
-            const [items, setItems] = useState(() => {
-                try { return JSON.parse(safeStorage.get('mihou_cache_items', '[]')) || []; } catch { return []; }
-            });
-            const [categoryList, setCategoryList] = useState(() => {
-                try {
-                    const cached = JSON.parse(safeStorage.get('mihou_cache_cats', 'null'));
-                    return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_CATEGORIES;
-                } catch { return DEFAULT_CATEGORIES; }
-            });
-            const [supermarketsMap, setSupermarketsMap] = useState(() => {
-                try {
-                    const cached = JSON.parse(safeStorage.get('mihou_cache_sms', 'null'));
-                    return cached || DEFAULT_SUPERMARKETS;
-                } catch { return DEFAULT_SUPERMARKETS; }
-            });
-            const [activeTheme, setActiveTheme] = useState(() => safeStorage.get('mihou_theme', 'emerald'));
-            const [activeRegion, setActiveRegion] = useState(() => safeStorage.get('mihou_region', '澳門'));
-            const [activeCategory, setActiveCategory] = useState('飲料');
+            // 通行密碼鎖狀態（不寫入本機記憶，每次進入或重新整理皆需重新輸入密碼）
+            const [isUnlocked, setIsUnlocked] = useState(false);
+            const [passcodeInput, setPasscodeInput] = useState('');
+            const [passcodeError, setPasscodeError] = useState(false);
 
+            const [cloudOnline, setCloudOnline] = useState(false);
+            const [items, setItems] = useState(() => safeStorage.getJson('mihou_items_cache', []));
+            const [supermarketsMap, setSupermarketsMap] = useState(() => safeStorage.getJson('mihou_sm_cache', DEFAULT_SUPERMARKETS));
+            const [categoryList, setCategoryList] = useState(() => {
+                const cached = safeStorage.getJson('mihou_cat_cache', DEFAULT_CATEGORIES);
+                return Array.isArray(cached) && cached.length > 0 ? cached : DEFAULT_CATEGORIES;
+            });
+            const [activeTheme, setActiveTheme] = useState(() => safeStorage.get('mihou_theme_cache', 'emerald'));
+            const [activeRegion, setActiveRegion] = useState('澳門');
+            const [activeCategory, setActiveCategory] = useState('飲料');
+            const [geminiApiKey, setGeminiApiKey] = useState(() => safeStorage.get('mihou_gemini_api_key', ''));
+
+            // 搜尋與彈窗狀態
             const [showSearch, setShowSearch] = useState(false);
             const [searchQuery, setSearchQuery] = useState('');
-            const [toastMsg, setToastMsg] = useState('');
-            const [previewImage, setPreviewImage] = useState(null);
-            const [confirmDeleteId, setConfirmDeleteId] = useState(null);
-
-            const [showSettings, setShowSettings] = useState(false);
-            const [showStoreModal, setShowStoreModal] = useState(false);
             const [showAddItem, setShowAddItem] = useState(false);
-            const [editingItem, setEditingItem] = useState(null);
-            const [priceModal, setPriceModal] = useState(null);
-
-            const [geminiApiKey, setGeminiApiKey] = useState(() => safeStorage.get('mihou_gemini_api_key', ''));
-            const [newCatName, setNewCatName] = useState('');
-            const [newStoreName, setNewStoreName] = useState('');
-
             const [newItemForm, setNewItemForm] = useState({
-                name: '', category: '飲料', tag: '原價', amount: '', unit: 'ml',
-                store: '', price: '', imageUrl: ''
+                name: '', category: '飲料', tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: ''
             });
             const [scanImages, setScanImages] = useState([]);
             const [isScanning, setIsScanning] = useState(false);
             const [scanError, setScanError] = useState('');
 
-            const [priceForm, setPriceForm] = useState({
-                store: '', price: '', amount: '', unit: 'ml', tag: '原價'
-            });
+            const [editingItem, setEditingItem] = useState(null);
+            const [priceModal, setPriceModal] = useState(null);
+            const [priceForm, setPriceForm] = useState({ store: '', price: '', amount: '', unit: 'ml', tag: '原價' });
             const [priceScanLoading, setPriceScanLoading] = useState(false);
             const [priceScanError, setPriceScanError] = useState('');
 
-            const showToast = (msg) => {
+            const [showStoreModal, setShowStoreModal] = useState(false);
+            const [newStoreName, setNewStoreName] = useState('');
+            const [showSettings, setShowSettings] = useState(false);
+            const [newCatName, setNewCatName] = useState('');
+            const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+            const [previewImage, setPreviewImage] = useState(null);
+            const [toastMsg, setToastMsg] = useState('');
+
+            const [isMigrating, setIsMigrating] = useState(false);
+            const [migrateStatus, setMigrateStatus] = useState('');
+
+            const showToast = useCallback((msg) => {
                 setToastMsg(msg);
-                setTimeout(() => setToastMsg(''), 3000);
-            };
+                setTimeout(() => setToastMsg(''), 2600);
+            }, []);
 
-            useEffect(() => {
-                safeStorage.set('mihou_theme', activeTheme);
-                const palette = THEMES[activeTheme] || THEMES.emerald;
-                const root = document.documentElement;
-                Object.keys(palette).forEach(k => {
-                    if (k !== 'name') root.style.setProperty(`--theme-${k}`, palette[k]);
-                });
-            }, [activeTheme]);
-
+            // 套用語言、字體大小與主題色彩
             useEffect(() => {
                 safeStorage.set('mihou_lang', lang);
-                document.documentElement.lang = lang;
-                document.title = t.appTitle;
             }, [lang]);
 
             useEffect(() => {
                 safeStorage.set('mihou_font_size', fontSizeMode);
-                const px = fontSizeMode === 'xlarge' ? '19px' : fontSizeMode === 'large' ? '17.5px' : '16px';
-                document.documentElement.style.fontSize = px;
+                const sizeMap = { normal: '16px', large: '18px', xlarge: '20px' };
+                document.documentElement.style.fontSize = sizeMap[fontSizeMode] || '16px';
             }, [fontSizeMode]);
 
             useEffect(() => {
-                safeStorage.set('mihou_region', activeRegion);
-            }, [activeRegion]);
+                safeStorage.set('mihou_theme_cache', activeTheme);
+                const th = THEMES[activeTheme] || THEMES.emerald;
+                const root = document.documentElement;
+                [50, 100, 200, 300, 400, 500, 600, 700, 800, 900].forEach(shade => {
+                    root.style.setProperty(`--theme-${shade}`, th[shade]);
+                });
+            }, [activeTheme]);
 
             // ==========================================
-            // 6. Supabase 雲端同步邏輯 + 一鍵搬家舊資料
+            // 6. Supabase 雲端資料同步
             // ==========================================
-            const syncFromSupabase = useCallback(async (isInitial = false) => {
+            const fetchCloudData = useCallback(async () => {
                 try {
-                    const settingsRows = await sbRequest('settings?id=eq.config&select=*');
-                    if (settingsRows && settingsRows.length > 0) {
-                        const data = settingsRows[0].data || {};
-                        const sm = data.supermarkets || {};
-                        const nextSm = {
-                            '澳門': sm['澳門'] || DEFAULT_SUPERMARKETS['澳門'],
-                            '香港': sm['香港'] || DEFAULT_SUPERMARKETS['香港'],
-                            '中國內地': sm['中國內地'] || DEFAULT_SUPERMARKETS['中國內地']
-                        };
-                        setSupermarketsMap(nextSm);
-                        safeStorage.set('mihou_cache_sms', JSON.stringify(nextSm));
+                    const [settingsRows, itemRows] = await Promise.all([
+                        sbRequest('settings?id=eq.config&select=*'),
+                        sbRequest('items?select=*&order=created_at.desc')
+                    ]);
 
-                        const rawCats = data.categories || DEFAULT_CATEGORIES;
-                        const formattedCats = rawCats.map(c => typeof c === 'string' ? { id: c, name: c, icon: c === '熱門推薦' ? 'sparkles' : 'tag' } : c);
-                        if (formattedCats.length > 0) {
-                            setCategoryList(formattedCats);
-                            safeStorage.set('mihou_cache_cats', JSON.stringify(formattedCats));
+                    if (Array.isArray(settingsRows) && settingsRows.length > 0 && settingsRows[0].data) {
+                        const cfg = settingsRows[0].data;
+                        if (cfg.supermarkets && Object.keys(cfg.supermarkets).length > 0) {
+                            const mergedSm = { ...DEFAULT_SUPERMARKETS, ...cfg.supermarkets };
+                            setSupermarketsMap(mergedSm);
+                            safeStorage.setJson('mihou_sm_cache', mergedSm);
                         }
-                        if (data.theme && THEMES[data.theme]) setActiveTheme(data.theme);
-                    } else if (isInitial) {
-                        const defaultConfig = {
-                            supermarkets: DEFAULT_SUPERMARKETS,
-                            categories: DEFAULT_CATEGORIES,
-                            theme: activeTheme
-                        };
-                        await sbRequest('settings', {
-                            method: 'POST',
-                            headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-                            body: JSON.stringify({ id: 'config', data: defaultConfig })
-                        });
+                        if (Array.isArray(cfg.categories) && cfg.categories.length > 0) {
+                            const normalizedCats = cfg.categories.map(c =>
+                                typeof c === 'string' ? { id: c, name: c, icon: 'tag' } : c
+                            );
+                            setCategoryList(normalizedCats);
+                            safeStorage.setJson('mihou_cat_cache', normalizedCats);
+                        }
+                        if (cfg.theme && THEMES[cfg.theme]) {
+                            setActiveTheme(cfg.theme);
+                        }
                     }
 
-                    const itemRows = await sbRequest('items?select=*&order=created_at.desc');
                     if (Array.isArray(itemRows)) {
-                        const mapped = itemRows.map(row => ({ id: row.id, ...(row.data || {}) }));
-                        setItems(mapped);
-                        safeStorage.set('mihou_cache_items', JSON.stringify(mapped));
+                        const parsedItems = itemRows
+                            .filter(r => r && r.data)
+                            .map(r => ({ ...r.data, id: r.id }));
+                        setItems(parsedItems);
+                        safeStorage.setJson('mihou_items_cache', parsedItems);
                     }
+
                     setCloudOnline(true);
                 } catch (err) {
+                    console.warn('Supabase sync fallback to local cache:', err);
                     setCloudOnline(false);
-                    console.warn("Supabase 離線或權限待設定，暫時使用本機快取:", err?.message || err);
                 }
             }, []);
 
             useEffect(() => {
-                syncFromSupabase(true);
-                const timer = setInterval(() => syncFromSupabase(false), 10000);
+                fetchCloudData();
+                const timer = setInterval(fetchCloudData, 10000);
                 return () => clearInterval(timer);
-            }, [syncFromSupabase]);
-
-            const handleMigrateFromFirebase = async () => {
-                setIsMigrating(true);
-                setMigrateStatus('正在讀取舊版 Firebase 商品...');
-                try {
-                    const base = `https://firestore.googleapis.com/v1/projects/${OLD_FIREBASE_PROJECT}/databases/(default)/documents/artifacts/${OLD_FIREBASE_PROJECT}/public/data`;
-                    const itemsRes = await fetch(`${base}/items?pageSize=300&key=${OLD_FIREBASE_KEY}`);
-                    if (!itemsRes.ok) throw new Error(`無法讀取舊資料庫 (HTTP ${itemsRes.status})，請確認澳門/香港網路正常`);
-                    const itemsJson = await itemsRes.json();
-                    const docs = itemsJson.documents || [];
-
-                    if (docs.length === 0) {
-                        setMigrateStatus('舊版 Firebase 裡面沒有找到商品資料喔');
-                        setIsMigrating(false);
-                        return;
-                    }
-
-                    let migratedCount = 0;
-                    for (let i = 0; i < docs.length; i += 5) {
-                        const chunk = docs.slice(i, i + 5).map(doc => {
-                            const docId = doc.name.split('/').pop();
-                            const parsed = parseFsVal({ mapValue: { fields: doc.fields || {} } }) || {};
-                            return { id: docId, data: parsed };
-                        });
-                        setMigrateStatus(`正在搬家第 ${i + 1}～${Math.min(i + 5, docs.length)} 樣商品（共 ${docs.length} 樣）...`);
-                        await sbRequest('items', {
-                            method: 'POST',
-                            headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-                            body: JSON.stringify(chunk)
-                        });
-                        migratedCount += chunk.length;
-                    }
-
-                    try {
-                        const setRes = await fetch(`${base}/settings/config?key=${OLD_FIREBASE_KEY}`);
-                        if (setRes.ok) {
-                            const setJson = await setRes.json();
-                            const oldSettings = parseFsVal({ mapValue: { fields: setJson.fields || {} } });
-                            if (oldSettings) {
-                                const mergedSm = {
-                                    '澳門': Array.from(new Set([...(DEFAULT_SUPERMARKETS['澳門']), ...(oldSettings.supermarkets?.['澳門'] || [])])),
-                                    '香港': Array.from(new Set([...(DEFAULT_SUPERMARKETS['香港']), ...(oldSettings.supermarkets?.['香港'] || [])])),
-                                    '中國內地': Array.from(new Set([...(DEFAULT_SUPERMARKETS['中國內地']), ...(oldSettings.supermarkets?.['中國內地'] || [])]))
-                                };
-                                await saveSettingsPatch({
-                                    supermarkets: mergedSm,
-                                    categories: oldSettings.categories || categoryList
-                                });
-                            }
-                        }
-                    } catch (e) {}
-
-                    await syncFromSupabase(false);
-                    setMigrateStatus(`✅ 搬家完成！成功匯入 ${migratedCount} 樣舊商品！`);
-                    showToast(`🎉 成功搬家 ${migratedCount} 樣商品到新資料庫！`);
-                } catch (err) {
-                    setMigrateStatus(`❌ 搬家失敗：${err.message}`);
-                } finally {
-                    setIsMigrating(false);
-                }
-            };
+            }, [fetchCloudData]);
 
             const saveSettingsPatch = async (patch) => {
-                const nextSettings = {
+                const nextCfg = {
                     supermarkets: patch.supermarkets || supermarketsMap,
                     categories: patch.categories || categoryList,
                     theme: patch.theme || activeTheme
                 };
-                safeStorage.set('mihou_cache_sms', JSON.stringify(nextSettings.supermarkets));
-                safeStorage.set('mihou_cache_cats', JSON.stringify(nextSettings.categories));
+                safeStorage.setJson('mihou_sm_cache', nextCfg.supermarkets);
+                safeStorage.setJson('mihou_cat_cache', nextCfg.categories);
                 try {
-                    await sbRequest('settings', {
+                    await sbRequest('settings?on_conflict=id', {
                         method: 'POST',
-                        headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' },
-                        body: JSON.stringify({ id: 'config', data: nextSettings })
+                        headers: { 'Prefer': 'resolution=merge-duplicates' },
+                        body: JSON.stringify({ id: 'config', data: nextCfg })
                     });
                     setCloudOnline(true);
                 } catch (err) {
-                    console.warn("設定同步雲端失敗:", err?.message || err);
+                    console.warn('Save settings error:', err);
                 }
             };
 
-            const addItemToDb = async (itemData) => {
-                const newId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-                const newRecord = { id: newId, ...itemData };
+            const saveItemToDb = async (itemObj) => {
                 setItems(prev => {
-                    const next = [newRecord, ...prev];
-                    safeStorage.set('mihou_cache_items', JSON.stringify(next));
+                    const exists = prev.some(x => x.id === itemObj.id);
+                    const next = exists ? prev.map(x => x.id === itemObj.id ? itemObj : x) : [itemObj, ...prev];
+                    safeStorage.setJson('mihou_items_cache', next);
                     return next;
                 });
                 try {
-                    await sbRequest('items', {
+                    await sbRequest('items?on_conflict=id', {
                         method: 'POST',
-                        headers: { 'Prefer': 'return=minimal' },
-                        body: JSON.stringify({ id: newId, data: itemData })
+                        headers: { 'Prefer': 'resolution=merge-duplicates' },
+                        body: JSON.stringify({ id: itemObj.id, data: itemObj })
                     });
                     setCloudOnline(true);
                 } catch (err) {
-                    console.warn("新增商品同步雲端失敗:", err?.message || err);
-                }
-            };
-
-            const updateItemInDb = async (id, patchData) => {
-                const target = items.find(it => it.id === id);
-                if (!target) return;
-                const { id: _ignore, ...rest } = target;
-                const mergedData = { ...rest, ...patchData };
-                setItems(prev => {
-                    const next = prev.map(it => it.id === id ? { id, ...mergedData } : it);
-                    safeStorage.set('mihou_cache_items', JSON.stringify(next));
-                    return next;
-                });
-                try {
-                    await sbRequest(`items?id=eq.${encodeURIComponent(id)}`, {
-                        method: 'PATCH',
-                        headers: { 'Prefer': 'return=minimal' },
-                        body: JSON.stringify({ data: mergedData })
-                    });
-                    setCloudOnline(true);
-                } catch (err) {
-                    console.warn("更新商品同步雲端失敗:", err?.message || err);
+                    console.warn('Save item error:', err);
+                    showToast('⚠️ 雲端暫時離線，已先存於本機');
                 }
             };
 
             const deleteItemInDb = async (id) => {
                 setItems(prev => {
-                    const next = prev.filter(it => it.id !== id);
-                    safeStorage.set('mihou_cache_items', JSON.stringify(next));
+                    const next = prev.filter(x => x.id !== id);
+                    safeStorage.setJson('mihou_items_cache', next);
                     return next;
                 });
                 try {
                     await sbRequest(`items?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
-                    setCloudOnline(true);
+                    showToast('🗑️ 已刪除商品');
                 } catch (err) {
-                    console.warn("刪除商品同步雲端失敗:", err?.message || err);
+                    console.warn('Delete item error:', err);
                 }
             };
 
             // ==========================================
-            // 7. AI 多圖綜合掃描引擎（支援 Vercel + Netlify 雙美國中轉通道）
+            // 7. 一鍵從舊版 Firebase 搬家商品至 Supabase
             // ==========================================
-            const callGeminiVision = async (base64List, promptText) => {
-                const key = (geminiApiKey || '').trim();
+            const handleMigrateFromFirebase = async () => {
+                setIsMigrating(true);
+                setMigrateStatus('正在連線舊版資料庫讀取商品...');
+                try {
+                    const fsUrl = `https://firestore.googleapis.com/v1/projects/${OLD_FIREBASE_PROJECT}/databases/(default)/documents/artifacts/${OLD_FIREBASE_PROJECT}/public/data/items?pageSize=300&key=${OLD_FIREBASE_KEY}`;
+                    const res = await fetch(fsUrl);
+                    if (!res.ok) throw new Error('無法讀取舊版資料庫（請確認目前網路可連 Google）');
+                    const json = await res.json();
+                    const docs = json.documents || [];
+                    if (docs.length === 0) {
+                        setMigrateStatus('舊版資料庫裡沒有找到商品資料。');
+                        setIsMigrating(false);
+                        return;
+                    }
 
+                    let count = 0;
+                    for (const d of docs) {
+                        const docId = d.name.split('/').pop();
+                        const parsed = parseFsVal({ mapValue: { fields: d.fields || {} } }) || {};
+                        const migratedItem = {
+                            ...parsed,
+                            id: docId,
+                            region: parsed.region || '澳門',
+                            prices: normalizePrices(parsed)
+                        };
+                        await sbRequest('items?on_conflict=id', {
+                            method: 'POST',
+                            headers: { 'Prefer': 'resolution=merge-duplicates' },
+                            body: JSON.stringify({ id: docId, data: migratedItem })
+                        });
+                        count++;
+                    }
+                    await fetchCloudData();
+                    setMigrateStatus(`✅ 搬家完成！共成功匯入 ${count} 項商品。`);
+                    showToast(`✅ 成功搬家 ${count} 項商品`);
+                } catch (err) {
+                    setMigrateStatus(`❌ 搬家失敗：${err.message || '網路異常'}`);
+                } finally {
+                    setIsMigrating(false);
+                }
+            };
+
+            // ==========================================
+            // 8. AI 拍照掃描（自動適配 Netlify / Vercel 美國中轉通道）
+            // ==========================================
+            const callGeminiApi = async (promptText, base64Images) => {
+                const model = 'gemini-2.5-flash';
                 const parts = [{ text: promptText }];
-                base64List.forEach(dataUrl => {
-                    const cleanBase64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-                    parts.push({ inline_data: { mime_type: 'image/jpeg', data: cleanBase64 } });
+                base64Images.forEach(dataUrl => {
+                    const [meta, b64] = dataUrl.split(',');
+                    const mimeType = (meta.match(/data:(.*?);/) || [])[1] || 'image/jpeg';
+                    parts.push({ inline_data: { mime_type: mimeType, data: b64 } });
                 });
-
                 const payload = {
                     contents: [{ parts }],
-                    generationConfig: { temperature: 0.1 }
+                    generationConfig: { responseMimeType: 'application/json' }
                 };
 
-                const models = [
-                    'gemini-3.5-flash-lite',
-                    'gemini-3.8-flash',
-                    'gemini-2.5-flash',
-                    'gemini-2.5-flash-lite',
-                    'gemini-2.0-flash'
-                ];
-
-                let lastErrMsg = '';
-                for (const model of models) {
-                    try {
-                        let res = null;
-                        // 1. 先嘗試 Vercel 美國中轉通道
-                        res = await fetch('/api/gemini', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ apiKey: key, model, payload })
-                        });
-
-                        // 2. 若在 Netlify 網站（/api/gemini 返回 404/405），自動切換 Netlify 美國中轉通道
-                        if (res.status === 404 || res.status === 405) {
-                            res = await fetch('/.netlify/functions/gemini', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ apiKey: key, model, payload })
-                            });
-                        }
-
-                        // 3. 若兩者皆無（例如本機預覽），則嘗試直連 Google
-                        if (res.status === 404 || res.status === 405) {
-                            if (!key) {
-                                throw new Error('請先點擊左下角「⚙️ 設定」貼上免費的 Gemini API Key！');
-                            }
-                            res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify(payload)
-                            });
-                        }
-
-                        const data = await res.json();
-                        if (!res.ok) {
-                            const msg = data?.error?.message || `HTTP ${res.status}`;
-                            if (msg === 'MISSING_API_KEY') {
-                                throw new Error('🔑 尚未設定金鑰：請點擊左下角「⚙️ 設定」貼上 Gemini API Key（或請管理員在 Netlify 後台設定 GEMINI_API_KEY）！');
-                            }
-                            if (msg.toLowerCase().includes('user location is not supported')) {
-                                throw new Error('🌍 地區限制：請確認中轉通道已部署或開啟 VPN 後再試');
-                            }
-                            if (msg.toLowerCase().includes('api key not valid')) {
-                                throw new Error('🔑 API Key 無效，請檢查設定裡的金鑰是否複製完整');
-                            }
-                            lastErrMsg = msg;
-                            continue;
-                        }
-
-                        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-                        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-                        if (!jsonMatch) throw new Error('AI 未回傳有效格式');
-                        return JSON.parse(jsonMatch[0]);
-                    } catch (e) {
-                        if (e.message.includes('🌍') || e.message.includes('🔑') || e.message.includes('⚙️')) throw e;
-                        lastErrMsg = e.message;
-                    }
+                const host = window.location.hostname || '';
+                let res;
+                if (host.includes('netlify.app')) {
+                    res = await fetch('/.netlify/functions/gemini', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ apiKey: geminiApiKey, model, payload })
+                    });
+                } else if (host.includes('vercel.app')) {
+                    res = await fetch('/api/gemini', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ apiKey: geminiApiKey, model, payload })
+                    });
+                } else {
+                    if (!geminiApiKey) throw new Error('請先在左下角「⚙️ 設定」填寫 Gemini API Key');
+                    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiApiKey)}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
                 }
-                throw new Error(lastErrMsg || 'AI 伺服器目前較忙，請稍後再試');
+
+                const data = await res.json();
+                if (!res.ok || data.error) {
+                    const msg = data?.error?.message || `HTTP ${res.status}`;
+                    if (msg === 'MISSING_API_KEY') throw new Error('尚未設定 Gemini API Key，請先於「⚙️ 設定」填寫');
+                    throw new Error(msg);
+                }
+                const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+                const cleanJson = rawText.replace(/```json|```/g, '').trim();
+                return JSON.parse(cleanJson);
             };
 
             const handleAddScanFiles = async (e) => {
@@ -790,10 +748,10 @@
                 if (!files.length) return;
                 setScanError('');
                 try {
-                    const compressed = await Promise.all(files.map(f => compressImage(f, 900, 0.72)));
-                    setScanImages(prev => [...prev, ...compressed]);
+                    const compressed = await Promise.all(files.map(f => compressImage(f, 800, 0.78)));
+                    setScanImages(prev => [...prev, ...compressed].slice(0, 5));
                 } catch (err) {
-                    setScanError('圖片讀取失敗，請重試');
+                    setScanError('圖片處理失敗，請重試');
                 }
                 e.target.value = '';
             };
@@ -802,33 +760,33 @@
                 if (scanImages.length === 0) return;
                 setIsScanning(true);
                 setScanError('');
-                const currentSMs = supermarketsMap[activeRegion] || [];
-                const catNames = categoryList.map(c => c.name).join('、');
-                const prompt = `你是一個超市比價助手。請綜合分析這 ${scanImages.length} 張商品照片（可能包含商品包裝、容量重量、貨架價錢牌），提取以下資訊並只回傳純 JSON：
-{
-  "name": "商品名稱（簡潔準確，含品牌）",
-  "amount": "容量或數量數字（例如 500、12，無則空字串）",
-  "unit": "單位（從 ${UNITS.join('/')} 選最接近的）",
-  "price": "售價數字（例如 15.5，若有特價優先填特價，無則空字串）",
-  "tag": "標籤（從 ${TAGS.join('/')} 選一個）",
-  "category": "從 ${catNames} 選最適合的分類",
-  "store": "若圖片有超市名稱且接近 ${currentSMs.join('/')} 請填入，否則空字串"
-}`;
                 try {
-                    const result = await callGeminiVision(scanImages, prompt);
+                    const catNames = categoryList.map(c => c.name).join('、');
+                    const smNames = (supermarketsMap[activeRegion] || []).join('、');
+                    const prompt = `你是一個超市比價助手。請綜合分析這 ${scanImages.length} 張圖片（可能包含商品包裝、淨重容量與超市價錢牌），並只回傳純 JSON 物件：
+{
+  "name": "商品名稱（繁體中文，簡潔精準）",
+  "category": "從以下分類中選最適合的一個：${catNames}",
+  "amount": "數字容量或數量（例如 500、6，無法判斷則留空字串）",
+  "unit": "從以下單位中選一個：${UNITS.join('、')}",
+  "price": "數字價格（例如 12.5，無法判斷則留空字串）",
+  "store": "若圖片能辨識超市名稱，優先對應：${smNames}，否則留空字串",
+  "tag": "從以下標籤中選一個：${TAGS.join('、')}"
+}`;
+                    const result = await callGeminiApi(prompt, scanImages);
                     setNewItemForm(prev => ({
                         ...prev,
                         name: result.name || prev.name,
+                        category: categoryList.some(c => c.name === result.category) ? result.category : prev.category,
                         amount: result.amount !== undefined && result.amount !== '' ? String(result.amount) : prev.amount,
                         unit: UNITS.includes(result.unit) ? result.unit : prev.unit,
                         price: result.price !== undefined && result.price !== '' ? String(result.price) : prev.price,
-                        tag: TAGS.includes(result.tag) ? result.tag : prev.tag,
-                        category: categoryList.some(c => c.name === result.category) ? result.category : prev.category,
-                        store: currentSMs.includes(result.store) ? result.store : prev.store
+                        store: result.store && (supermarketsMap[activeRegion] || []).includes(result.store) ? result.store : prev.store,
+                        tag: TAGS.includes(result.tag) ? result.tag : prev.tag
                     }));
-                    showToast('✨ AI 綜合辨識完成！');
+                    showToast('✨ AI 綜合辨識完成！請確認內容');
                 } catch (err) {
-                    setScanError(err.message || '辨識失敗');
+                    setScanError(`辨識失敗：${err.message}`);
                 } finally {
                     setIsScanning(false);
                 }
@@ -840,28 +798,28 @@
                 setPriceScanLoading(true);
                 setPriceScanError('');
                 try {
-                    const b64 = await compressImage(file, 900, 0.72);
-                    const currentSMs = supermarketsMap[activeRegion] || [];
-                    const prompt = `請辨識這張超市價錢牌或商品照片，只回傳純 JSON：
+                    const img = await compressImage(file, 800, 0.78);
+                    const smNames = (supermarketsMap[activeRegion] || []).join('、');
+                    const prompt = `請辨識這張超市價錢牌圖片，並只回傳純 JSON 物件：
 {
-  "price": "售價數字（特價優先）",
-  "amount": "容量或數量數字（若無則空字串）",
-  "unit": "單位（從 ${UNITS.join('/')} 選）",
-  "tag": "從 ${TAGS.join('/')} 選",
-  "store": "若看得出超市且接近 ${currentSMs.join('/')} 則填入，否則空字串"
+  "price": "數字價格（例如 15.9）",
+  "amount": "數字容量或數量（無法判斷留空）",
+  "unit": "單位（${UNITS.join('、')}）",
+  "store": "超市名稱（優先對應：${smNames}，否則留空）",
+  "tag": "標籤（${TAGS.join('、')}）"
 }`;
-                    const result = await callGeminiVision([b64], prompt);
+                    const result = await callGeminiApi(prompt, [img]);
                     setPriceForm(prev => ({
                         ...prev,
                         price: result.price !== undefined && result.price !== '' ? String(result.price) : prev.price,
                         amount: result.amount !== undefined && result.amount !== '' ? String(result.amount) : prev.amount,
                         unit: UNITS.includes(result.unit) ? result.unit : prev.unit,
-                        tag: TAGS.includes(result.tag) ? result.tag : prev.tag,
-                        store: currentSMs.includes(result.store) ? result.store : prev.store
+                        store: result.store && (supermarketsMap[activeRegion] || []).includes(result.store) ? result.store : prev.store,
+                        tag: TAGS.includes(result.tag) ? result.tag : prev.tag
                     }));
-                    showToast('✨ 價錢牌掃描完成！');
+                    showToast('✨ 已自動填入價錢牌資訊');
                 } catch (err) {
-                    setPriceScanError(err.message || '掃描失敗');
+                    setPriceScanError(`掃描失敗：${err.message}`);
                 } finally {
                     setPriceScanLoading(false);
                     e.target.value = '';
@@ -869,20 +827,19 @@
             };
 
             // ==========================================
-            // 8. 過濾商品與重複偵測
+            // 9. 商品與報價 CRUD 操作
             // ==========================================
             const currentSMs = supermarketsMap[activeRegion] || [];
 
             const filteredItems = useMemo(() => {
                 const q = searchQuery.trim().toLowerCase();
                 return items.filter(item => {
-                    const matchRegion = !item.region || item.region === activeRegion;
-                    if (!matchRegion) return false;
+                    const itemRegion = item.region || '澳門';
+                    if (itemRegion !== activeRegion) return false;
                     if (q) {
-                        const inName = (item.name || '').toLowerCase().includes(q);
-                        const prices = normalizePrices(item);
-                        const inStore = prices.some(p => (p.store || '').toLowerCase().includes(q));
-                        return inName || inStore;
+                        const matchName = (item.name || '').toLowerCase().includes(q);
+                        const matchStore = normalizePrices(item).some(p => (p.store || '').toLowerCase().includes(q));
+                        return matchName || matchStore;
                     }
                     if (activeCategory === '熱門推薦') return true;
                     return item.category === activeCategory;
@@ -892,147 +849,209 @@
             const duplicateItem = useMemo(() => {
                 const name = newItemForm.name.trim().toLowerCase();
                 if (!name) return null;
-                return items.find(i => (!i.region || i.region === activeRegion) && (i.name || '').trim().toLowerCase() === name) || null;
-            }, [newItemForm.name, items, activeRegion]);
+                return items.find(i => (i.region || '澳門') === activeRegion && (i.name || '').trim().toLowerCase() === name) || null;
+            }, [items, activeRegion, newItemForm.name]);
 
-            // ==========================================
-            // 9. 表單提交操作
-            // ==========================================
             const handleSubmitNewItem = async () => {
-                if (!newItemForm.name.trim()) {
+                const name = newItemForm.name.trim();
+                if (!name) {
                     showToast('請輸入商品名稱');
                     return;
                 }
-                const initialPrices = [];
-                if (newItemForm.store && parseFloat(newItemForm.price) > 0) {
-                    initialPrices.push({
-                        id: `p-${Date.now()}`,
+                const now = Date.now();
+                const prices = [];
+                if (newItemForm.store && newItemForm.price !== '') {
+                    prices.push({
+                        id: `p-${now}`,
                         store: newItemForm.store,
-                        price: parseFloat(newItemForm.price),
+                        price: newItemForm.price,
                         amount: newItemForm.amount,
                         unit: newItemForm.unit,
                         tag: newItemForm.tag || '原價',
-                        updatedAt: Date.now()
+                        updatedAt: now
                     });
                 }
-                await addItemToDb({
-                    name: newItemForm.name.trim(),
-                    category: newItemForm.category || activeCategory,
-                    tag: newItemForm.tag || '原價',
+                const newObj = {
+                    id: `item-${now}-${Math.random().toString(36).slice(2, 6)}`,
+                    name,
+                    category: newItemForm.category,
                     amount: newItemForm.amount,
                     unit: newItemForm.unit,
                     imageUrl: newItemForm.imageUrl,
                     region: activeRegion,
-                    prices: initialPrices,
-                    updatedAt: Date.now()
-                });
+                    prices,
+                    updatedAt: now
+                };
+                await saveItemToDb(newObj);
                 setShowAddItem(false);
-                setScanImages([]);
-                setScanError('');
-                setNewItemForm({ name: '', category: activeCategory === '熱門推薦' ? (categoryList[1]?.name || '飲料') : activeCategory, tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: '' });
-                showToast('✅ 已新增商品');
+                showToast(`✅ 已新增「${name}」`);
             };
 
             const handleMergeIntoDuplicate = async () => {
                 if (!duplicateItem) return;
-                if (!newItemForm.store || !(parseFloat(newItemForm.price) > 0)) {
-                    showToast('請先選擇超市並輸入價錢再合併');
-                    return;
-                }
+                const now = Date.now();
                 const existingPrices = normalizePrices(duplicateItem);
-                const newEntry = {
-                    id: `p-${Date.now()}`,
-                    store: newItemForm.store,
-                    price: parseFloat(newItemForm.price),
-                    amount: newItemForm.amount || duplicateItem.amount || '',
-                    unit: newItemForm.unit || duplicateItem.unit || '個',
-                    tag: newItemForm.tag || '原價',
-                    updatedAt: Date.now()
-                };
-                await updateItemInDb(duplicateItem.id, {
-                    prices: [...existingPrices, newEntry],
-                    imageUrl: duplicateItem.imageUrl || newItemForm.imageUrl
+                if (newItemForm.store && newItemForm.price !== '') {
+                    const nextPrices = [
+                        ...existingPrices.filter(p => p.store !== newItemForm.store),
+                        {
+                            id: `p-${now}`,
+                            store: newItemForm.store,
+                            price: newItemForm.price,
+                            amount: newItemForm.amount || duplicateItem.amount || '',
+                            unit: newItemForm.unit || duplicateItem.unit || 'ml',
+                            tag: newItemForm.tag || '原價',
+                            updatedAt: now
+                        }
+                    ];
+                    await saveItemToDb({
+                        ...duplicateItem,
+                        imageUrl: duplicateItem.imageUrl || newItemForm.imageUrl,
+                        prices: nextPrices,
+                        updatedAt: now
+                    });
+                    setShowAddItem(false);
+                    showToast(`✅ 已合併報價至「${duplicateItem.name}」`);
+                } else {
+                    showToast('請先選擇超市並輸入價錢再合併');
+                }
+            };
+
+            const openEditItemModal = (item) => {
+                setEditingItem({
+                    ...item,
+                    prices: normalizePrices(item)
                 });
-                setShowAddItem(false);
-                setScanImages([]);
-                setScanError('');
-                showToast(`✅ 已合併報價至「${duplicateItem.name}」`);
+            };
+
+            const handleSaveEditItem = async () => {
+                if (!editingItem || !editingItem.name.trim()) return;
+                const cleanedPrices = (editingItem.prices || []).filter(p => p.store && p.price !== '');
+                await saveItemToDb({
+                    ...editingItem,
+                    name: editingItem.name.trim(),
+                    prices: cleanedPrices,
+                    updatedAt: Date.now()
+                });
+                setEditingItem(null);
+                showToast('✅ 商品修改已儲存');
             };
 
             const handleSavePriceModal = async () => {
                 if (!priceModal) return;
-                if (!priceForm.store || !(parseFloat(priceForm.price) > 0)) {
-                    showToast('請選擇超市並輸入有效價錢');
+                if (!priceForm.store || priceForm.price === '') {
+                    showToast('請選擇超市並填寫價錢');
                     return;
                 }
                 const { item, editPriceObj } = priceModal;
+                const now = Date.now();
                 const existing = normalizePrices(item);
                 let nextPrices;
                 if (editPriceObj) {
                     nextPrices = existing.map(p => p.id === editPriceObj.id ? {
                         ...p,
                         store: priceForm.store,
-                        price: parseFloat(priceForm.price),
+                        price: priceForm.price,
                         amount: priceForm.amount,
                         unit: priceForm.unit,
                         tag: priceForm.tag,
-                        updatedAt: Date.now()
+                        updatedAt: now
                     } : p);
                 } else {
-                    nextPrices = [...existing, {
-                        id: `p-${Date.now()}`,
-                        store: priceForm.store,
-                        price: parseFloat(priceForm.price),
-                        amount: priceForm.amount,
-                        unit: priceForm.unit,
-                        tag: priceForm.tag,
-                        updatedAt: Date.now()
-                    }];
+                    nextPrices = [
+                        ...existing,
+                        {
+                            id: `p-${now}`,
+                            store: priceForm.store,
+                            price: priceForm.price,
+                            amount: priceForm.amount,
+                            unit: priceForm.unit,
+                            tag: priceForm.tag,
+                            updatedAt: now
+                        }
+                    ];
                 }
-                await updateItemInDb(item.id, { prices: nextPrices, updatedAt: Date.now() });
+                await saveItemToDb({ ...item, prices: nextPrices, updatedAt: now });
                 setPriceModal(null);
-                showToast('✅ 報價已更新並重新排榜');
+                showToast('✅ 報價已更新');
             };
 
             const handleDeleteSinglePrice = async (item, priceId) => {
                 const nextPrices = normalizePrices(item).filter(p => p.id !== priceId);
-                await updateItemInDb(item.id, { prices: nextPrices });
+                await saveItemToDb({ ...item, prices: nextPrices, updatedAt: Date.now() });
                 showToast('已移除該筆報價');
-            };
-
-            const openEditItemModal = (item) => {
-                setEditingItem({
-                    ...item,
-                    prices: normalizePrices(item).map(p => ({ ...p }))
-                });
-            };
-
-            const handleSaveEditItem = async () => {
-                if (!editingItem || !editingItem.name.trim()) return;
-                const cleanedPrices = (editingItem.prices || [])
-                    .filter(p => p.store && parseFloat(p.price) > 0)
-                    .map(p => ({
-                        ...p,
-                        price: parseFloat(p.price),
-                        updatedAt: p.updatedAt || Date.now()
-                    }));
-                await updateItemInDb(editingItem.id, {
-                    name: editingItem.name.trim(),
-                    category: editingItem.category,
-                    tag: editingItem.tag,
-                    amount: editingItem.amount,
-                    unit: editingItem.unit,
-                    imageUrl: editingItem.imageUrl,
-                    prices: cleanedPrices,
-                    updatedAt: Date.now()
-                });
-                setEditingItem(null);
-                showToast('✅ 商品與報價已儲存');
             };
 
             // ==========================================
             // 10. 畫面渲染
             // ==========================================
+            const handleVerifyPasscode = () => {
+                if (passcodeInput.trim() === APP_PASSCODE) {
+                    setIsUnlocked(true);
+                    setPasscodeError(false);
+                    setPasscodeInput('');
+                } else {
+                    setPasscodeError(true);
+                }
+            };
+
+            if (!isUnlocked) {
+                return (
+                    <div className="h-[100dvh] bg-gradient-to-br from-theme-500 to-theme-700 flex items-center justify-center p-5 max-w-md mx-auto shadow-2xl">
+                        <div className="bg-white w-full rounded-[2.5rem] p-8 shadow-2xl text-center space-y-6">
+                            <div className="flex justify-end gap-1.5">
+                                <button
+                                    onClick={() => setLang('zh-Hant')}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${lang === 'zh-Hant' ? 'bg-theme-600 text-white' : 'bg-gray-100 text-gray-500'}`}
+                                >
+                                    繁體
+                                </button>
+                                <button
+                                    onClick={() => setLang('zh-Hans')}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${lang === 'zh-Hans' ? 'bg-theme-600 text-white' : 'bg-gray-100 text-gray-500'}`}
+                                >
+                                    简体
+                                </button>
+                            </div>
+
+                            <div className="w-20 h-20 bg-theme-50 text-theme-600 rounded-full flex items-center justify-center mx-auto shadow-inner">
+                                <Icon name="lock" className="w-9 h-9" />
+                            </div>
+
+                            <div>
+                                <h1 className="text-2xl font-black text-gray-800 tracking-tight">{t.appTitle}</h1>
+                                <p className="text-xs text-gray-400 font-bold mt-1.5">{t.lockSub}</p>
+                            </div>
+
+                            <div className="space-y-3">
+                                <input
+                                    type="password"
+                                    inputMode="numeric"
+                                    value={passcodeInput}
+                                    onChange={(e) => { setPasscodeInput(e.target.value); setPasscodeError(false); }}
+                                    onKeyDown={(e) => e.key === 'Enter' && handleVerifyPasscode()}
+                                    placeholder={t.lockPlaceholder}
+                                    className={`w-full py-4 px-5 bg-gray-50 border-2 rounded-2xl text-center text-2xl font-black tracking-widest outline-none transition ${
+                                        passcodeError ? 'border-red-400 bg-red-50 text-red-600' : 'border-gray-100 focus:border-theme-500 text-gray-800'
+                                    }`}
+                                    autoFocus
+                                />
+                                {passcodeError && (
+                                    <p className="text-xs font-bold text-red-500">{t.lockError}</p>
+                                )}
+                            </div>
+
+                            <button
+                                onClick={handleVerifyPasscode}
+                                className="w-full py-4 bg-theme-600 hover:bg-theme-700 text-white rounded-2xl font-black text-base shadow-lg active:scale-95 transition"
+                            >
+                                {t.lockBtn}
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
             return (
                 <div className="h-[100dvh] flex flex-col bg-gray-50 max-w-md mx-auto shadow-2xl overflow-hidden relative border-x border-gray-200">
                     {toastMsg && (
@@ -1997,6 +2016,19 @@
                                             </span>
                                         ))}
                                     </div>
+                                </div>
+
+                                {/* 手動鎖定按鈕 */}
+                                <div className="pt-2 border-t border-gray-100">
+                                    <button
+                                        onClick={() => {
+                                            setShowSettings(false);
+                                            setIsUnlocked(false);
+                                        }}
+                                        className="w-full py-3 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-black transition"
+                                    >
+                                        {t.lockNowBtn}
+                                    </button>
                                 </div>
                             </div>
                         </div>
