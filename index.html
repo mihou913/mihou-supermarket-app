@@ -54,41 +54,34 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        const { useState, useEffect, useCallback, useMemo } = React;
+        const { useState, useEffect, useMemo, useCallback } = React;
 
         // ==========================================
-        // 1. Supabase 內地免翻牆直連設定
+        // 1. Supabase 雲端連線設定與安全本機快取
         // ==========================================
-        const SUPABASE_URL = "https://siuscisvwomjwhcspuzz.supabase.co";
-        const SUPABASE_KEY = "sb_publishable_7xnR-m9GdEhimbR6RR_Jlw_mcS-eTlr";
+        const SUPABASE_URL = 'https://siuscisvwomjwhcspuzz.supabase.co';
+        const SUPABASE_KEY = 'sb_publishable_7xnR-m9GdEhimbR6RR_Jlw_mcS-eTlr';
+        const OLD_FIREBASE_PROJECT = 'mihou-supermarket-app';
+        const OLD_FIREBASE_KEY = 'AIzaSyDK_xqI98PX4JpfXzo6tIh2V5Q7C8eH-w4';
 
-        // 舊版 Firebase 搬家讀取用（僅在點擊「一鍵搬家」時觸發）
-        const OLD_FIREBASE_PROJECT = "mihou-supermarket-app";
-        const OLD_FIREBASE_KEY = "AIzaSyDK_xqI98PX4JpfXzo6tIh2V5Q7C8eH-w4";
-
-        // 安全的本機儲存工具（防止無痕或預覽環境報錯）
         const safeStorage = {
             get: (key, fallback = '') => {
                 try {
-                    const val = localStorage.getItem(key);
-                    return val !== null ? val : fallback;
-                } catch (e) {
-                    return fallback;
-                }
+                    const v = localStorage.getItem(key);
+                    return v !== null ? v : fallback;
+                } catch { return fallback; }
             },
             set: (key, val) => {
-                try { localStorage.setItem(key, val); } catch (e) {}
+                try { localStorage.setItem(key, val); } catch {}
             },
             getJson: (key, fallback) => {
                 try {
-                    const raw = localStorage.getItem(key);
-                    return raw ? JSON.parse(raw) : fallback;
-                } catch (e) {
-                    return fallback;
-                }
+                    const v = localStorage.getItem(key);
+                    return v ? JSON.parse(v) : fallback;
+                } catch { return fallback; }
             },
             setJson: (key, val) => {
-                try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+                try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
             }
         };
 
@@ -148,6 +141,7 @@
             if ('doubleValue' in v) return Number(v.doubleValue);
             if ('booleanValue' in v) return v.booleanValue;
             if ('nullValue' in v) return null;
+            if ('timestampValue' in v) return v.timestampValue;
             if ('arrayValue' in v) return (v.arrayValue.values || []).map(parseFsVal);
             if ('mapValue' in v) {
                 const obj = {};
@@ -178,6 +172,7 @@
                 today: '今天',
                 yesterday: '昨天',
                 daysAgo: '天前',
+                noDateYet: '未記日期',
                 settings: '設定',
                 addItem: '新增商品',
                 editItem: '編輯商品',
@@ -250,6 +245,7 @@
                 today: '今天',
                 yesterday: '昨天',
                 daysAgo: '天前',
+                noDateYet: '未记日期',
                 settings: '设置',
                 addItem: '新增商品',
                 editItem: '编辑商品',
@@ -285,21 +281,21 @@
                 fontXLarge: '特大',
                 themeLabel: '主题风格',
                 apiKeyLabel: 'AI 拍照扫描密钥 (选填，若后台已设默认密钥可留空)',
-                apiKeySaved: '✅ 已设置个人密钥，仅安全储存在此手机中',
+                apiKeySaved: '✅ 已设置个人密钥，仅安全存储在此手机中',
                 apiKeyEmpty: '未填写个人密钥（将优先尝试使用服务器默认通道）',
                 catManageLabel: '分类管理',
                 newCatPh: '新增分类名称',
-                newStorePh: '输入超市名称（例：山姆会员店）',
+                newStorePh: '输入超市名称（例：沃尔玛）',
                 addBtn: '新增',
                 storePricesSection: '各超市报价列表（可直接修改）',
                 addPriceRow: '＋ 新增一笔报价',
                 dupDetected: '发现已有相同名称商品！',
                 dupMergeBtn: '一键合并成他店比价',
                 cloudSynced: '云端已连接',
-                cloudLocal: '本地缓存模式',
-                migrateLabel: '旧版数据搬家 (Firebase ➔ Supabase)',
+                cloudLocal: '本机缓存模式',
+                migrateLabel: '旧版资料搬家 (Firebase ➔ Supabase)',
                 migrateBtn: '📦 一键从旧版 Firebase 搬家商品过来',
-                migrating: '正在搬运旧数据中，请稍候...',
+                migrating: '正在搬运旧资料中，请稍候...',
                 lockSub: '私人专属・请输入通行密码',
                 lockPlaceholder: '输入通行密码',
                 lockBtn: '验证并进入',
@@ -309,25 +305,22 @@
         };
 
         // ==========================================
-        // 3. 工具函式：圖片壓縮、單價換算、日期格式化
+        // 3. 工具函式：圖片壓縮、單價換算與日期格式化
         // ==========================================
-        const compressImage = (file, maxSize = 600, quality = 0.72) => {
+        const compressImage = (file, maxWidth = 600, quality = 0.72) => {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onerror = () => reject(new Error('讀取圖片失敗'));
                 reader.onload = (ev) => {
                     const img = new Image();
-                    img.onerror = () => reject(new Error('圖片格式無法解析'));
+                    img.onerror = () => reject(new Error('解析圖片失敗'));
                     img.onload = () => {
                         const canvas = document.createElement('canvas');
                         let w = img.width;
                         let h = img.height;
-                        if (w > h && w > maxSize) {
-                            h = Math.round((h * maxSize) / w);
-                            w = maxSize;
-                        } else if (h >= w && h > maxSize) {
-                            w = Math.round((w * maxSize) / h);
-                            h = maxSize;
+                        if (w > maxWidth) {
+                            h = Math.round((h * maxWidth) / w);
+                            w = maxWidth;
                         }
                         canvas.width = w;
                         canvas.height = h;
@@ -341,14 +334,101 @@
             });
         };
 
-        // 自動單位換算單價（統一以 100ml / 100g / 單個 進行公平排序與顯示）
-        const calcUnitPrice = (price, amount, unit) => {
-            const p = parseFloat(price);
-            const a = parseFloat(amount);
-            if (isNaN(p) || p <= 0) return { display: '', sortKey: Infinity };
-            if (isNaN(a) || a <= 0 || !unit) return { display: '', sortKey: p };
+        // 自動單位換算單價（統一以 100ml / 100g / 單個 進行公平排序與顯示，並支援智慧掃描各種舊版欄位名）
+        const parseSpecString = (str) => {
+            if (!str) return { amount: '', unit: '' };
+            const m = String(str).match(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|毫升|l|L|公升|kg|KG|公斤|g|G|公克|克|斤|磅|個|包|盒|瓶|罐|支|條|袋)/i);
+            if (!m) return { amount: '', unit: '' };
+            const ru = m[2].toLowerCase();
+            let u = m[2];
+            if (ru === 'ml' || ru === '毫升') u = 'ml';
+            else if (ru === 'l' || ru === '公升') u = 'L';
+            else if (ru === 'kg' || ru === '公斤') u = 'kg';
+            else if (ru === 'g' || ru === '克' || ru === '公克') u = 'g';
+            return { amount: m[1], unit: u };
+        };
 
-            const u = String(unit).trim();
+        const extractAmountAndUnit = (obj, fallbackObj = {}) => {
+            const amtKeys = [
+                'amount', 'unitAmount', 'unitValue', 'unitQty', 'unitSize', 'unitNum',
+                'quantity', 'qty', 'size', 'weight', 'netWeight', 'volume', 'vol',
+                'capacity', 'specValue', 'specAmount', 'packSize', 'content', 'netContent', 'measure'
+            ];
+            const unitKeys = ['unit', 'unitName', 'unitType', 'weightUnit', 'sizeUnit', 'specUnit', 'measureUnit'];
+            const specKeys = ['spec', 'specs', 'specification', 'sizeText', 'weightText', 'pack', 'desc', 'description', 'note'];
+
+            const pickFirst = (sources, keys) => {
+                for (const src of sources) {
+                    if (!src || typeof src !== 'object') continue;
+                    for (const k of keys) {
+                        const v = src[k];
+                        if (v !== '' && v !== null && v !== undefined) return v;
+                    }
+                }
+                return '';
+            };
+
+            const sources = [obj, fallbackObj];
+            let rawAmt = pickFirst(sources, amtKeys);
+            let rawUnit = pickFirst(sources, unitKeys);
+            const rawSpec = pickFirst(sources, specKeys);
+
+            // 若常用欄位都沒找到，自動掃描物件內所有可能包含容量/重量/單位的舊版欄位
+            if (rawAmt === '' || rawUnit === '') {
+                const ignoreKeys = new Set(['id', 'name', 'category', 'region', 'store', 'price', 'prices', 'imageUrl', 'tag', 'updatedAt', 'createdAt', 'date', 'timestamp']);
+                for (const src of sources) {
+                    if (!src || typeof src !== 'object') continue;
+                    for (const [k, v] of Object.entries(src)) {
+                        if (ignoreKeys.has(k) || v === '' || v === null || v === undefined || typeof v === 'object') continue;
+                        const kl = k.toLowerCase();
+                        if (rawUnit === '' && (kl.includes('unit') || UNITS.includes(String(v).trim()))) {
+                            rawUnit = String(v).trim();
+                        } else if (rawAmt === '' && /(amount|amt|qty|quant|weight|vol|size|spec|cap|content|pack|measure|gram|ml|num|val)/i.test(kl)) {
+                            rawAmt = v;
+                        }
+                    }
+                }
+            }
+
+            let amt = rawAmt !== '' && rawAmt !== null && rawAmt !== undefined ? String(rawAmt).trim() : '';
+            let unit = rawUnit ? String(rawUnit).trim() : '';
+
+            if (amt) {
+                const parsedFromAmt = parseSpecString(amt);
+                if (parsedFromAmt.amount) {
+                    amt = parsedFromAmt.amount;
+                    if (!unit && parsedFromAmt.unit) unit = parsedFromAmt.unit;
+                }
+            }
+            if (!amt && rawSpec) {
+                const parsedFromSpec = parseSpecString(rawSpec);
+                if (parsedFromSpec.amount) {
+                    amt = parsedFromSpec.amount;
+                    if (!unit && parsedFromSpec.unit) unit = parsedFromSpec.unit;
+                }
+            }
+
+            return { amount: amt, unit: unit || 'g' };
+        };
+
+        const calcUnitPrice = (price, amount, unit, fallbackText = '') => {
+            const p = parseFloat(price);
+            if (isNaN(p) || p <= 0) return { display: '', sortKey: Infinity };
+
+            let a = parseFloat(amount);
+            let u = unit ? String(unit).trim() : '';
+
+            // 若未單獨填寫容量/重量，嘗試從商品名稱自動辨識（如 500ml、250g、1.5L、2斤）
+            if ((isNaN(a) || a <= 0) && fallbackText) {
+                const parsed = parseSpecString(fallbackText);
+                if (parsed.amount) {
+                    a = parseFloat(parsed.amount);
+                    u = parsed.unit;
+                }
+            }
+
+            if (isNaN(a) || a <= 0 || !u) return { display: '', sortKey: p };
+
             if (u === 'ml') {
                 const per100 = (p / a) * 100;
                 return { display: `$${per100.toFixed(2)} / 100ml`, sortKey: per100 };
@@ -357,51 +437,59 @@
                 const per100 = (p / (a * 1000)) * 100;
                 return { display: `$${per100.toFixed(2)} / 100ml`, sortKey: per100 };
             }
-            if (u === 'g') {
-                const per100 = (p / a) * 100;
-                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
-            }
-            if (u === 'kg') {
-                const per100 = (p / (a * 1000)) * 100;
-                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
-            }
-            if (u === '斤') {
-                const per100 = (p / (a * 500)) * 100;
-                return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
-            }
-            if (u === '磅') {
-                const per100 = (p / (a * 453.6)) * 100;
+            if (u === 'g' || u === 'kg' || u === '斤' || u === '磅') {
+                const grams = u === 'kg' ? a * 1000 : u === '斤' ? a * 500 : u === '磅' ? a * 453.6 : a;
+                const per100 = (p / grams) * 100;
                 return { display: `$${per100.toFixed(2)} / 100g`, sortKey: per100 };
             }
             const perUnit = p / a;
             return { display: `$${perUnit.toFixed(2)} / ${u}`, sortKey: perUnit };
         };
 
-        // 相對日期顯示（超過 30 天標記舊價）
+        // 相對日期顯示（超過 30 天標記舊價，相容數字時間戳與日期字串，絕不出現 NaN）
         const formatRelativeDate = (ts, t) => {
-            if (!ts) return { text: t.today, isOld: false };
-            const diffDays = Math.floor((Date.now() - Number(ts)) / 86400000);
+            if (!ts) return { text: t.noDateYet, isOld: false };
+            let timeMs = NaN;
+            if (typeof ts === 'number') {
+                timeMs = ts;
+            } else if (typeof ts === 'object' && ts.seconds) {
+                timeMs = Number(ts.seconds) * 1000;
+            } else if (typeof ts === 'string') {
+                const trimmed = ts.trim();
+                if (/^\d+$/.test(trimmed)) {
+                    timeMs = Number(trimmed);
+                } else {
+                    timeMs = Date.parse(trimmed.replace(/\./g, '-'));
+                }
+            }
+            if (isNaN(timeMs) || timeMs <= 0) return { text: t.noDateYet, isOld: false };
+            const diffDays = Math.floor((Date.now() - timeMs) / 86400000);
             if (diffDays <= 0) return { text: t.today, isOld: false };
             if (diffDays === 1) return { text: t.yesterday, isOld: false };
             if (diffDays <= 30) return { text: `${diffDays}${t.daysAgo}`, isOld: false };
-            const d = new Date(Number(ts));
+            const d = new Date(timeMs);
             return { text: `${d.getMonth() + 1}/${d.getDate()}`, isOld: true };
         };
 
-        // 相容舊版與新版價格陣列格式
+        // 相容舊版與新版價格陣列格式（保留所有原始欄位）
         const normalizePrices = (item) => {
+            const itemSpec = extractAmountAndUnit(item);
             if (Array.isArray(item.prices)) {
                 return item.prices
                     .filter(p => p && p.store && p.price !== '' && p.price !== undefined && p.price !== null)
-                    .map((p, idx) => ({
-                        id: p.id || `p-${idx}-${p.store}`,
-                        store: p.store,
-                        price: p.price,
-                        amount: p.amount || item.amount || '',
-                        unit: p.unit || item.unit || 'ml',
-                        tag: p.tag || '原價',
-                        updatedAt: p.updatedAt || item.updatedAt || Date.now()
-                    }));
+                    .map((p, idx) => {
+                        const pSpec = extractAmountAndUnit(p, item);
+                        return {
+                            ...p,
+                            id: p.id || `p-${idx}-${p.store}`,
+                            store: p.store,
+                            price: p.price,
+                            amount: pSpec.amount || itemSpec.amount,
+                            unit: pSpec.unit || itemSpec.unit || 'g',
+                            tag: p.tag || '原價',
+                            updatedAt: p.updatedAt || p.date || p.timestamp || p.createdAt || item.updatedAt || null
+                        };
+                    });
             }
             const list = [];
             if (item.cheapestAt && item.cheapestPrice) {
@@ -409,10 +497,10 @@
                     id: 'legacy-cheap',
                     store: item.cheapestAt,
                     price: item.cheapestPrice,
-                    amount: item.amount || '',
-                    unit: item.unit || 'ml',
+                    amount: itemSpec.amount,
+                    unit: itemSpec.unit || 'g',
                     tag: '原價',
-                    updatedAt: item.updatedAt || Date.now()
+                    updatedAt: item.updatedAt || null
                 });
             }
             if (item.mostExpensiveAt && item.mostExpensivePrice && item.mostExpensiveAt !== item.cheapestAt) {
@@ -420,10 +508,10 @@
                     id: 'legacy-exp',
                     store: item.mostExpensiveAt,
                     price: item.mostExpensivePrice,
-                    amount: item.amount || '',
-                    unit: item.unit || 'ml',
+                    amount: itemSpec.amount,
+                    unit: itemSpec.unit || 'g',
                     tag: '原價',
-                    updatedAt: item.updatedAt || Date.now()
+                    updatedAt: item.updatedAt || null
                 });
             }
             return list;
@@ -568,9 +656,6 @@
                             setCategoryList(normalizedCats);
                             safeStorage.setJson('mihou_cat_cache', normalizedCats);
                         }
-                        if (cfg.theme && THEMES[cfg.theme]) {
-                            setActiveTheme(cfg.theme);
-                        }
                     }
 
                     if (Array.isArray(itemRows)) {
@@ -597,8 +682,7 @@
             const saveSettingsPatch = async (patch) => {
                 const nextCfg = {
                     supermarkets: patch.supermarkets || supermarketsMap,
-                    categories: patch.categories || categoryList,
-                    theme: patch.theme || activeTheme
+                    categories: patch.categories || categoryList
                 };
                 safeStorage.setJson('mihou_sm_cache', nextCfg.supermarkets);
                 safeStorage.setJson('mihou_cat_cache', nextCfg.categories);
@@ -918,8 +1002,11 @@
             };
 
             const openEditItemModal = (item) => {
+                const spec = extractAmountAndUnit(item);
                 setEditingItem({
                     ...item,
+                    amount: spec.amount,
+                    unit: spec.unit || 'g',
                     prices: normalizePrices(item)
                 });
             };
@@ -1193,16 +1280,21 @@
                                 </div>
                             ) : (
                                 filteredItems.map(item => {
+                                    const itemSpec = extractAmountAndUnit(item);
                                     const rawPrices = normalizePrices(item);
                                     const rankedPrices = rawPrices
                                         .map(p => {
-                                            const amt = p.amount || item.amount;
-                                            const u = p.unit || item.unit;
-                                            const unitInfo = calcUnitPrice(p.price, amt, u);
+                                            const pSpec = extractAmountAndUnit(p, item);
+                                            const amt = pSpec.amount || itemSpec.amount;
+                                            const u = pSpec.unit || itemSpec.unit;
+                                            const unitInfo = calcUnitPrice(p.price, amt, u, item.name);
                                             const dateInfo = formatRelativeDate(p.updatedAt, t);
                                             return { ...p, effAmount: amt, effUnit: u, unitInfo, dateInfo };
                                         })
                                         .sort((a, b) => a.unitInfo.sortKey - b.unitInfo.sortKey);
+
+                                    const displayAmount = itemSpec.amount || rankedPrices.find(p => p.effAmount)?.effAmount || '';
+                                    const displayUnit = itemSpec.amount ? itemSpec.unit : (rankedPrices.find(p => p.effAmount)?.effUnit || '');
 
                                     let maxSavings = 0;
                                     if (rankedPrices.length >= 2) {
@@ -1226,7 +1318,7 @@
 
                                                 <div className="flex-1 min-w-0">
                                                     <div className="flex justify-between items-start gap-1">
-                                                        <h3 className="font-black text-gray-800 text-sm leading-snug break-words">{item.name}</h3>
+                                                        <h3 className="font-black text-gray-800 text-base leading-snug break-words">{item.name}</h3>
                                                         <div className="flex items-center gap-1 shrink-0">
                                                             <button
                                                                 onClick={() => openEditItemModal(item)}
@@ -1246,14 +1338,14 @@
                                                     </div>
 
                                                     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                                        {item.amount && (
-                                                            <span className="text-[11px] font-bold bg-theme-50 text-theme-700 px-2 py-0.5 rounded-lg">
-                                                                {item.amount} {item.unit}
+                                                        {displayAmount && (
+                                                            <span className="text-xs font-black bg-theme-50 text-theme-700 px-2.5 py-0.5 rounded-full">
+                                                                {displayAmount} {displayUnit}
                                                             </span>
                                                         )}
                                                         {maxSavings > 0 && (
-                                                            <span className="text-[11px] font-bold bg-amber-50 text-amber-700 px-2 py-0.5 rounded-lg">
-                                                                {t.saveUpTo} ${maxSavings.toFixed(1)}
+                                                            <span className="text-xs font-black bg-amber-50 text-amber-700 px-2.5 py-0.5 rounded-full">
+                                                                💰 {t.saveUpTo} ${maxSavings.toFixed(2).replace(/\.00$/, '')}
                                                             </span>
                                                         )}
                                                     </div>
@@ -1272,27 +1364,27 @@
                                                         return (
                                                             <div
                                                                 key={p.id}
-                                                                className={`rounded-2xl px-3 py-2 border transition ${
+                                                                className={`rounded-2xl px-3.5 py-2.5 border transition flex items-center justify-between gap-2 ${
                                                                     isCheapest
                                                                         ? 'bg-emerald-50/70 border-emerald-200'
                                                                         : isMostExpensive
                                                                             ? 'bg-rose-50/60 border-rose-200'
-                                                                            : 'bg-gray-50 border-gray-100'
+                                                                            : 'bg-gray-50/80 border-gray-100'
                                                                 }`}
                                                             >
-                                                                <div className="flex items-center justify-between gap-2">
-                                                                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                                                <div className="flex-1 min-w-0 space-y-1.5">
+                                                                    <div className="flex items-center gap-1.5 flex-wrap">
                                                                         {isCheapest && (
-                                                                            <span className="text-[10px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded-md shrink-0">
+                                                                            <span className="text-[11px] font-black bg-emerald-600 text-white px-2 py-0.5 rounded-full shrink-0">
                                                                                 {t.cheapest}
                                                                             </span>
                                                                         )}
                                                                         {isMostExpensive && (
-                                                                            <span className="text-[10px] font-black bg-rose-500 text-white px-1.5 py-0.5 rounded-md shrink-0">
+                                                                            <span className="text-[11px] font-black bg-rose-500 text-white px-2 py-0.5 rounded-full shrink-0">
                                                                                 {t.mostExpensive}
                                                                             </span>
                                                                         )}
-                                                                        <span className="text-xs font-bold text-gray-800 truncate">{p.store}</span>
+                                                                        <span className="text-sm font-black text-gray-800 truncate">{p.store}</span>
                                                                         {p.tag && p.tag !== '原價' && (
                                                                             <span className="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
                                                                                 {p.tag}
@@ -1300,49 +1392,51 @@
                                                                         )}
                                                                     </div>
 
-                                                                    <div className="flex items-center gap-1.5 shrink-0">
-                                                                        <span className={`text-sm font-black ${isCheapest ? 'text-emerald-700' : isMostExpensive ? 'text-rose-600' : 'text-gray-800'}`}>
-                                                                            ${parseFloat(p.price).toFixed(2).replace(/\.00$/, '')}
+                                                                    <div className="flex items-center gap-2 flex-wrap">
+                                                                        {p.unitInfo.display && (
+                                                                            <span className="inline-flex items-center gap-1 text-[11px] font-black bg-white text-theme-700 border border-gray-200/80 px-2 py-0.5 rounded-lg shadow-2xs">
+                                                                                🧮 {p.unitInfo.display}
+                                                                            </span>
+                                                                        )}
+                                                                        <span className="text-[11px] text-gray-400 font-medium flex items-center gap-1">
+                                                                            🕒 {p.dateInfo.text}
+                                                                            {p.dateInfo.isOld && (
+                                                                                <span className="bg-gray-200 text-gray-600 px-1 rounded text-[9px] font-bold">
+                                                                                    {t.oldPrice}
+                                                                                </span>
+                                                                            )}
                                                                         </span>
-                                                                        <button
-                                                                            onClick={() => {
-                                                                                setPriceForm({
-                                                                                    store: p.store,
-                                                                                    price: String(p.price),
-                                                                                    amount: p.effAmount || '',
-                                                                                    unit: p.effUnit || 'ml',
-                                                                                    tag: p.tag || '原價'
-                                                                                });
-                                                                                setPriceScanError('');
-                                                                                setPriceModal({ item, editPriceObj: p });
-                                                                            }}
-                                                                            className="p-1 text-gray-400 hover:text-theme-600"
-                                                                            aria-label="Edit price"
-                                                                        >
-                                                                            <Icon name="pencil" className="w-3.5 h-3.5" />
-                                                                        </button>
-                                                                        <button
-                                                                            onClick={() => handleDeleteSinglePrice(item, p.id)}
-                                                                            className="p-1 text-gray-400 hover:text-red-500"
-                                                                            aria-label="Remove price"
-                                                                        >
-                                                                            <Icon name="x" className="w-3.5 h-3.5" />
-                                                                        </button>
                                                                     </div>
                                                                 </div>
 
-                                                                <div className="flex items-center justify-between text-[10px] text-gray-500 mt-1">
-                                                                    <span className="font-medium">
-                                                                        {p.unitInfo.display ? `🧮 ${p.unitInfo.display}` : (p.effAmount ? `${p.effAmount}${p.effUnit}` : '')}
+                                                                <div className="flex items-center gap-1 shrink-0">
+                                                                    <span className={`text-base font-black mr-1 ${isCheapest ? 'text-emerald-700' : isMostExpensive ? 'text-rose-600' : 'text-gray-800'}`}>
+                                                                        $ {parseFloat(p.price).toFixed(2).replace(/\.00$/, '')}
                                                                     </span>
-                                                                    <span className="flex items-center gap-1">
-                                                                        🕒 {p.dateInfo.text}
-                                                                        {p.dateInfo.isOld && (
-                                                                            <span className="bg-gray-200 text-gray-600 px-1 rounded text-[9px] font-bold">
-                                                                                {t.oldPrice}
-                                                                            </span>
-                                                                        )}
-                                                                    </span>
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            setPriceForm({
+                                                                                store: p.store,
+                                                                                price: String(p.price),
+                                                                                amount: p.effAmount || '',
+                                                                                unit: p.effUnit || 'g',
+                                                                                tag: p.tag || '原價'
+                                                                            });
+                                                                            setPriceScanError('');
+                                                                            setPriceModal({ item, editPriceObj: p });
+                                                                        }}
+                                                                        className="p-1 text-gray-400 hover:text-theme-600"
+                                                                        aria-label="Edit price"
+                                                                    >
+                                                                        <Icon name="pencil" className="w-3.5 h-3.5" />
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => handleDeleteSinglePrice(item, p.id)}
+                                                                        className="p-1 text-gray-400 hover:text-red-500"
+                                                                        aria-label="Remove price"
+                                                                    >
+                                                                        <Icon name="x" className="w-3.5 h-3.5" />
+                                                                    </button>
                                                                 </div>
                                                             </div>
                                                         );
@@ -1355,8 +1449,8 @@
                                                     setPriceForm({
                                                         store: '',
                                                         price: '',
-                                                        amount: item.amount || '',
-                                                        unit: item.unit || 'ml',
+                                                        amount: displayAmount || '',
+                                                        unit: displayUnit || 'g',
                                                         tag: '原價'
                                                     });
                                                     setPriceScanError('');
@@ -1531,6 +1625,16 @@
                                             />
                                         </div>
                                     </div>
+
+                                    {(() => {
+                                        const previewUnit = calcUnitPrice(newItemForm.price, newItemForm.amount, newItemForm.unit, newItemForm.name);
+                                        return previewUnit.display ? (
+                                            <div className="bg-theme-50 border border-theme-200 text-theme-700 rounded-2xl px-3.5 py-2 text-xs font-black flex items-center justify-between">
+                                                <span>🧮 自動單價換算</span>
+                                                <span>{previewUnit.display}</span>
+                                            </div>
+                                        ) : null;
+                                    })()}
 
                                     <div className="bg-gray-50 rounded-2xl p-3 border border-gray-100 space-y-2">
                                         <p className="text-xs font-bold text-gray-600">📷 {t.coverPhotoTitle}</p>
@@ -1803,6 +1907,16 @@
                                             </select>
                                         </div>
                                     </div>
+
+                                    {(() => {
+                                        const previewUnit = calcUnitPrice(priceForm.price, priceForm.amount, priceForm.unit, priceModal.item.name);
+                                        return previewUnit.display ? (
+                                            <div className="bg-theme-50 border border-theme-200 text-theme-700 rounded-2xl px-3.5 py-2 text-xs font-black flex items-center justify-between">
+                                                <span>🧮 自動單價換算</span>
+                                                <span>{previewUnit.display}</span>
+                                            </div>
+                                        ) : null;
+                                    })()}
                                 </div>
 
                                 <div className="flex gap-3 pt-2">
@@ -1901,7 +2015,7 @@
 
                                 {/* 語言切換 */}
                                 <div className="space-y-2">
-                                    <label className="text-xs font-black text-gray-600">🌐 {t.langLabel}</label>
+                                    <label className="text-xs font-black text-gray-600">🌐 {t.langLabel} <span className="text-[10px] text-gray-400 font-normal">（本機獨立，不同步）</span></label>
                                     <div className="grid grid-cols-2 gap-2">
                                         <button
                                             onClick={() => setLang('zh-Hant')}
@@ -1940,12 +2054,12 @@
 
                                 {/* 主題顏色 */}
                                 <div className="space-y-2">
-                                    <label className="text-xs font-black text-gray-600">🎨 {t.themeLabel}</label>
+                                    <label className="text-xs font-black text-gray-600">🎨 {t.themeLabel} <span className="text-[10px] text-gray-400 font-normal">（本機獨立，不同步）</span></label>
                                     <div className="flex gap-3">
                                         {Object.entries(THEMES).map(([k, val]) => (
                                             <button
                                                 key={k}
-                                                onClick={() => { setActiveTheme(k); saveSettingsPatch({ theme: k }); }}
+                                                onClick={() => setActiveTheme(k)}
                                                 className={`w-9 h-9 rounded-full transition transform ${activeTheme === k ? 'ring-4 ring-offset-2 ring-gray-300 scale-110' : ''}`}
                                                 style={{ backgroundColor: val[500] }}
                                                 title={val.name}
