@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>米豪超市比價APP</title>
+    <title>購物省錢喵🐾</title>
     <!-- 引入核心庫 -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
@@ -136,7 +136,7 @@
         // ==========================================
         const I18N = {
             'zh-Hant': {
-                appTitle: '米豪超市比價APP',
+                appTitle: '購物省錢喵🐾',
                 regions: { '澳門': '澳門地區', '香港': '香港地區', '中國內地': '中國內地' },
                 searchPlaceholder: '搜尋商品名稱或超市...',
                 itemsCount: '項',
@@ -214,7 +214,7 @@
                 lockNowBtn: '🔒 立即鎖定 App（測試密碼鎖）'
             },
             'zh-Hans': {
-                appTitle: '米豪超市比价APP',
+                appTitle: '购物省钱喵🐾',
                 regions: { '澳門': '澳门地区', '香港': '香港地区', '中國內地': '中国内地' },
                 searchPlaceholder: '搜索商品名称或超市...',
                 itemsCount: '项',
@@ -604,6 +604,7 @@
             // 套用語言、字體大小與主題色彩
             useEffect(() => {
                 safeStorage.set('mihou_lang', lang);
+                document.title = (I18N[lang] || I18N['zh-Hant']).appTitle;
             }, [lang]);
 
             useEffect(() => {
