@@ -181,6 +181,7 @@
                 delete: '刪除',
                 confirmDelete: '確定要刪除這個商品嗎？',
                 confirmDeleteStore: '確定要刪除這間超市嗎？',
+                confirmDeleteCat: '確定要刪除這個分類嗎？',
                 adminPwdTitle: '🔒 管理員安全驗證',
                 adminPwdPlaceholder: '請輸入管理員密碼',
                 adminPwdError: '❌ 管理員密碼錯誤，無法刪除',
@@ -258,6 +259,7 @@
                 delete: '删除',
                 confirmDelete: '确定要删除这个商品吗？',
                 confirmDeleteStore: '确定要删除这间超市吗？',
+                confirmDeleteCat: '确定要删除这个分类吗？',
                 adminPwdTitle: '🔒 管理员安全验证',
                 adminPwdPlaceholder: '请输入管理员密码',
                 adminPwdError: '❌ 管理员密码错误，无法删除',
@@ -1047,6 +1049,15 @@
                     setSupermarketsMap(updated);
                     await saveSettingsPatch({ supermarkets: updated });
                     showToast(`已刪除超市「${targetStore}」`);
+                } else if (adminDeleteModal.type === 'category') {
+                    const targetCat = adminDeleteModal.name;
+                    const next = categoryList.filter(c => c.name !== targetCat);
+                    setCategoryList(next);
+                    if (activeCategory === targetCat) {
+                        setActiveCategory(next[0]?.name || '熱門推薦');
+                    }
+                    await saveSettingsPatch({ categories: next });
+                    showToast(`已刪除分類「${targetCat}」`);
                 }
                 setAdminDeleteModal(null);
                 setAdminPwdInput('');
@@ -2082,15 +2093,7 @@
                                             <span key={cat.id || cat.name} className="inline-flex items-center gap-1.5 bg-gray-100 px-3 py-1.5 rounded-xl text-xs font-bold text-gray-700">
                                                 {cat.name}
                                                 <button
-                                                    onClick={async () => {
-                                                        const next = categoryList.filter(c => c.name !== cat.name);
-                                                        setCategoryList(next);
-                                                        if (activeCategory === cat.name) {
-                                                            setActiveCategory(next[0]?.name || '熱門推薦');
-                                                        }
-                                                        await saveSettingsPatch({ categories: next });
-                                                        showToast(`已刪除分類「${cat.name}」`);
-                                                    }}
+                                                    onClick={() => openAdminDeleteModal({ type: 'category', name: cat.name })}
                                                     className="text-gray-400 hover:text-red-500"
                                                     aria-label={`Remove ${cat.name}`}
                                                 >
@@ -2111,7 +2114,7 @@
                         </div>
                     )}
 
-                    {/* 管理員密碼刪除確認框（刪除商品 / 刪除超市） */}
+                    {/* 管理員密碼刪除確認框（刪除商品 / 刪除超市 / 刪除分類） */}
                     {adminDeleteModal && (
                         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[120] flex items-center justify-center p-6">
                             <div className="bg-white w-full max-w-xs rounded-3xl p-6 text-center shadow-2xl space-y-4">
@@ -2121,7 +2124,11 @@
                                 <div className="space-y-1">
                                     <p className="text-xs font-black text-red-500">{t.adminPwdTitle}</p>
                                     <p className="text-sm font-black text-gray-800">
-                                        {adminDeleteModal.type === 'store' ? t.confirmDeleteStore : t.confirmDelete}
+                                        {adminDeleteModal.type === 'store'
+                                            ? t.confirmDeleteStore
+                                            : adminDeleteModal.type === 'category'
+                                                ? t.confirmDeleteCat
+                                                : t.confirmDelete}
                                     </p>
                                     {adminDeleteModal.name && (
                                         <p className="text-xs font-bold text-gray-500 truncate">「{adminDeleteModal.name}」</p>
