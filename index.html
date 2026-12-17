@@ -180,6 +180,10 @@
                 saveChanges: '儲存修改',
                 delete: '刪除',
                 confirmDelete: '確定要刪除這個商品嗎？',
+                confirmDeleteStore: '確定要刪除這間超市嗎？',
+                adminPwdTitle: '🔒 管理員安全驗證',
+                adminPwdPlaceholder: '請輸入管理員密碼',
+                adminPwdError: '❌ 管理員密碼錯誤，無法刪除',
                 langLabel: '介面語言',
                 fontLabel: '字體大小',
                 fontNormal: '標準',
@@ -253,6 +257,10 @@
                 saveChanges: '保存修改',
                 delete: '删除',
                 confirmDelete: '确定要删除这个商品吗？',
+                confirmDeleteStore: '确定要删除这间超市吗？',
+                adminPwdTitle: '🔒 管理员安全验证',
+                adminPwdPlaceholder: '请输入管理员密码',
+                adminPwdError: '❌ 管理员密码错误，无法删除',
                 langLabel: '界面语言',
                 fontLabel: '字体大小',
                 fontNormal: '标准',
@@ -535,6 +543,7 @@
         // 5. 主應用程式
         // ==========================================
         const APP_PASSCODE = '8';
+        const ADMIN_PASSCODE = '63773337';
 
         function App() {
             const [lang, setLang] = useState(() => safeStorage.get('mihou_lang', 'zh-Hant'));
@@ -579,7 +588,9 @@
             const [newStoreName, setNewStoreName] = useState('');
             const [showSettings, setShowSettings] = useState(false);
             const [newCatName, setNewCatName] = useState('');
-            const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+            const [adminDeleteModal, setAdminDeleteModal] = useState(null);
+            const [adminPwdInput, setAdminPwdInput] = useState('');
+            const [adminPwdError, setAdminPwdError] = useState(false);
             const [previewImage, setPreviewImage] = useState(null);
             const [toastMsg, setToastMsg] = useState('');
 
@@ -1016,6 +1027,32 @@
                 showToast('已移除該筆報價');
             };
 
+            const openAdminDeleteModal = (payload) => {
+                setAdminPwdInput('');
+                setAdminPwdError(false);
+                setAdminDeleteModal(payload);
+            };
+
+            const handleConfirmAdminDelete = async () => {
+                if (!adminDeleteModal) return;
+                if (adminPwdInput.trim() !== ADMIN_PASSCODE) {
+                    setAdminPwdError(true);
+                    return;
+                }
+                if (adminDeleteModal.type === 'item') {
+                    await deleteItemInDb(adminDeleteModal.id);
+                } else if (adminDeleteModal.type === 'store') {
+                    const targetStore = adminDeleteModal.name;
+                    const updated = { ...supermarketsMap, [activeRegion]: currentSMs.filter(x => x !== targetStore) };
+                    setSupermarketsMap(updated);
+                    await saveSettingsPatch({ supermarkets: updated });
+                    showToast(`已刪除超市「${targetStore}」`);
+                }
+                setAdminDeleteModal(null);
+                setAdminPwdInput('');
+                setAdminPwdError(false);
+            };
+
             // ==========================================
             // 10. 畫面渲染
             // ==========================================
@@ -1275,7 +1312,7 @@
                                                                 <Icon name="pencil" className="w-4 h-4" />
                                                             </button>
                                                             <button
-                                                                onClick={() => setConfirmDeleteId(item.id)}
+                                                                onClick={() => openAdminDeleteModal({ type: 'item', id: item.id, name: item.name })}
                                                                 className="p-1.5 text-gray-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition"
                                                                 aria-label="Delete"
                                                             >
@@ -1918,11 +1955,7 @@
                                         <span key={sm} className="inline-flex items-center gap-1.5 bg-gray-100 px-3 py-1.5 rounded-xl text-xs font-bold text-gray-700">
                                             {sm}
                                             <button
-                                                onClick={async () => {
-                                                    const updated = { ...supermarketsMap, [activeRegion]: currentSMs.filter(x => x !== sm) };
-                                                    setSupermarketsMap(updated);
-                                                    await saveSettingsPatch({ supermarkets: updated });
-                                                }}
+                                                onClick={() => openAdminDeleteModal({ type: 'store', name: sm })}
                                                 className="text-gray-400 hover:text-red-500"
                                             >
                                                 <Icon name="x" className="w-3.5 h-3.5" />
@@ -2037,48 +2070,90 @@
                                                 setCategoryList(next);
                                                 setNewCatName('');
                                                 await saveSettingsPatch({ categories: next });
+                                                showToast(`✅ 已新增分類「${name}」`);
                                             }}
-                                            className="px-4 bg-theme-600 text-white rounded-2xl text-xs font-black"
+                                            className="px-4 bg-theme-600 text-white rounded-2xl text-xs font-black shrink-0"
                                         >
                                             {t.addBtn}
                                         </button>
                                     </div>
-                                    <div className="flex flex-wrap gap-1.5 pt-1">
-                                        {categoryList.map(c => (
-                                            <span key={c.name} className="inline-flex items-center gap-1 bg-gray-100 px-2.5 py-1 rounded-xl text-xs font-bold text-gray-700">
-                                                {c.name}
-                                                {c.name !== '熱門推薦' && (
-                                                    <button
-                                                        onClick={async () => {
-                                                            const next = categoryList.filter(x => x.name !== c.name);
-                                                            setCategoryList(next);
-                                                            await saveSettingsPatch({ categories: next });
-                                                        }}
-                                                        className="text-gray-400 hover:text-red-500"
-                                                    >
-                                                        <Icon name="x" className="w-3 h-3" />
-                                                    </button>
-                                                )}
+                                    <div className="flex flex-wrap gap-2 pt-1">
+                                        {categoryList.filter(c => c.name !== '熱門推薦').map(cat => (
+                                            <span key={cat.id || cat.name} className="inline-flex items-center gap-1.5 bg-gray-100 px-3 py-1.5 rounded-xl text-xs font-bold text-gray-700">
+                                                {cat.name}
+                                                <button
+                                                    onClick={async () => {
+                                                        const next = categoryList.filter(c => c.name !== cat.name);
+                                                        setCategoryList(next);
+                                                        if (activeCategory === cat.name) {
+                                                            setActiveCategory(next[0]?.name || '熱門推薦');
+                                                        }
+                                                        await saveSettingsPatch({ categories: next });
+                                                        showToast(`已刪除分類「${cat.name}」`);
+                                                    }}
+                                                    className="text-gray-400 hover:text-red-500"
+                                                    aria-label={`Remove ${cat.name}`}
+                                                >
+                                                    <Icon name="x" className="w-3.5 h-3.5" />
+                                                </button>
                                             </span>
                                         ))}
                                     </div>
                                 </div>
+
+                                <button
+                                    onClick={() => setShowSettings(false)}
+                                    className="w-full py-3.5 bg-theme-600 text-white rounded-2xl font-black text-sm shadow-lg active:scale-95 transition"
+                                >
+                                    {t.confirm}
+                                </button>
                             </div>
                         </div>
                     )}
 
-                    {/* 刪除確認框 */}
-                    {confirmDeleteId && (
-                        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[100] flex items-center justify-center p-6">
+                    {/* 管理員密碼刪除確認框（刪除商品 / 刪除超市） */}
+                    {adminDeleteModal && (
+                        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[120] flex items-center justify-center p-6">
                             <div className="bg-white w-full max-w-xs rounded-3xl p-6 text-center shadow-2xl space-y-4">
-                                <p className="text-sm font-black text-gray-800">{t.confirmDelete}</p>
+                                <div className="w-12 h-12 bg-red-50 text-red-500 rounded-full flex items-center justify-center mx-auto">
+                                    <Icon name="lock" className="w-6 h-6" />
+                                </div>
+                                <div className="space-y-1">
+                                    <p className="text-xs font-black text-red-500">{t.adminPwdTitle}</p>
+                                    <p className="text-sm font-black text-gray-800">
+                                        {adminDeleteModal.type === 'store' ? t.confirmDeleteStore : t.confirmDelete}
+                                    </p>
+                                    {adminDeleteModal.name && (
+                                        <p className="text-xs font-bold text-gray-500 truncate">「{adminDeleteModal.name}」</p>
+                                    )}
+                                </div>
+                                <div className="space-y-2">
+                                    <input
+                                        type="password"
+                                        inputMode="numeric"
+                                        value={adminPwdInput}
+                                        onChange={(e) => { setAdminPwdInput(e.target.value); setAdminPwdError(false); }}
+                                        onKeyDown={(e) => e.key === 'Enter' && handleConfirmAdminDelete()}
+                                        placeholder={t.adminPwdPlaceholder}
+                                        className={`w-full py-3 px-4 bg-gray-50 border-2 rounded-2xl text-center text-base font-black tracking-widest outline-none transition ${
+                                            adminPwdError ? 'border-red-400 bg-red-50 text-red-600' : 'border-gray-200 focus:border-red-400 text-gray-800'
+                                        }`}
+                                        autoFocus
+                                    />
+                                    {adminPwdError && (
+                                        <p className="text-xs font-bold text-red-500">{t.adminPwdError}</p>
+                                    )}
+                                </div>
                                 <div className="flex gap-3">
-                                    <button onClick={() => setConfirmDeleteId(null)} className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-2xl text-xs font-bold">
+                                    <button
+                                        onClick={() => { setAdminDeleteModal(null); setAdminPwdInput(''); setAdminPwdError(false); }}
+                                        className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-2xl text-xs font-bold"
+                                    >
                                         {t.cancel}
                                     </button>
                                     <button
-                                        onClick={() => { deleteItemInDb(confirmDeleteId); setConfirmDeleteId(null); }}
-                                        className="flex-1 py-2.5 bg-red-500 text-white rounded-2xl text-xs font-black"
+                                        onClick={handleConfirmAdminDelete}
+                                        className="flex-1 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-2xl text-xs font-black shadow-md active:scale-95 transition"
                                     >
                                         {t.delete}
                                     </button>
