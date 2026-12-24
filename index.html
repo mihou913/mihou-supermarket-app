@@ -65,6 +65,9 @@
         const APP_PASSCODE = '8';
         const ADMIN_PASSCODE = '63773337';
 
+        const FAV_CAT_ID = '__FAV__';
+        const BOOKMARK_CAT_ID = '__BOOKMARK__';
+
         const safeStorage = {
             get: (key, fallback = '') => {
                 try {
@@ -93,7 +96,6 @@
         };
 
         const DEFAULT_CATEGORIES = [
-            { id: '熱門推薦', name: '熱門推薦', icon: 'sparkles' },
             { id: '飲料', name: '飲料', icon: 'coffee' },
             { id: '零食/食品', name: '零食/食品', icon: 'cookie' },
             { id: '日用品/廚房', name: '日用品/廚房', icon: 'tag' },
@@ -228,7 +230,30 @@
                 healthLackingTitle: '📉 缺乏營養 / 配料',
                 sortDefault: '預設排序',
                 sortPriceAsc: '價格最低',
-                sortPriceDesc: '價格最高'
+                sortPriceDesc: '價格最高',
+                favoritesCat: '常買清單',
+                bookmarksCat: '收藏',
+                addToFav: '加入常買',
+                inFav: '已加常買',
+                removeFromFav: '移出常買',
+                addToBookmark: '加入收藏',
+                inBookmark: '已加收藏',
+                removeFromBookmark: '移出收藏',
+                addToCart: '加入購物車',
+                inCart: '已在購物車',
+                deleteWholeItem: '刪除整個商品',
+                favEmptyTitle: '尚未加入常買商品',
+                favEmptySub: '點擊任一商品右上角「＋」即可加入本機專屬常買清單！',
+                bookmarkEmptyTitle: '尚未收藏任何商品',
+                bookmarkEmptySub: '點擊任一商品右上角「＋」即可加入本機專屬收藏！',
+                cartTitle: '購物車',
+                cartEmptyTitle: '購物車是空的',
+                cartEmptySub: '在任一商品右上角點「＋」➔「加入購物車」，系統會自動按最平價超市幫你分組！',
+                cartEstTotal: '預計總花費',
+                cartMaxSave: '最多可省',
+                cartClearChecked: '清除已買',
+                cartClearAll: '清空購物車',
+                cartUnpriced: '尚未記價商品'
             },
             'zh-Hans': {
                 appTitle: '购物省钱喵🐾',
@@ -321,7 +346,30 @@
                 healthLackingTitle: '📉 缺乏营养 / 配料',
                 sortDefault: '默认排序',
                 sortPriceAsc: '价格最低',
-                sortPriceDesc: '价格最高'
+                sortPriceDesc: '价格最高',
+                favoritesCat: '常买清单',
+                bookmarksCat: '收藏',
+                addToFav: '加入常买',
+                inFav: '已加常买',
+                removeFromFav: '移出常买',
+                addToBookmark: '加入收藏',
+                inBookmark: '已加收藏',
+                removeFromBookmark: '移出收藏',
+                addToCart: '加入购物车',
+                inCart: '已在购物车',
+                deleteWholeItem: '删除整个商品',
+                favEmptyTitle: '尚未加入常买商品',
+                favEmptySub: '点击任一商品右上角「＋」即可加入本机专属常买清单！',
+                bookmarkEmptyTitle: '尚未收藏任何商品',
+                bookmarkEmptySub: '点击任一商品右上角「＋」即可加入本机专属收藏！',
+                cartTitle: '购物车',
+                cartEmptyTitle: '购物车是空的',
+                cartEmptySub: '在任一商品右上角点「＋」➔「加入购物车」，系统会自动按最平价超市帮你分组！',
+                cartEstTotal: '预计总花费',
+                cartMaxSave: '最多可省',
+                cartClearChecked: '清除已买',
+                cartClearAll: '清空购物车',
+                cartUnpriced: '尚未记价商品'
             }
         };
 
@@ -358,7 +406,6 @@
             });
         };
 
-        // 智慧辨識舊欄位或品名內的容量/重量與單位
         const extractSpec = (obj = {}, fallbackText = '') => {
             const rawAmount = obj.amount ?? obj.quantity ?? obj.weight ?? obj.volume ?? obj.vol ?? obj.size ?? obj.spec ?? obj.netWeight ?? '';
             const rawUnit = obj.unit ?? obj.unitType ?? obj.specUnit ?? '';
@@ -366,7 +413,6 @@
             let a = parseFloat(rawAmount);
             let u = rawUnit ? String(rawUnit).trim() : '';
 
-            // 若 rawAmount 本身含單位（如 "330g"）
             if ((!u || isNaN(a)) && rawAmount && typeof rawAmount === 'string') {
                 const m = rawAmount.match(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|毫升|L|l|公升|kg|KG|公斤|g|G|公克|克|斤|磅|個|个|包|盒|瓶|罐|支|條|条|袋)/i);
                 if (m) {
@@ -375,7 +421,6 @@
                 }
             }
 
-            // 若仍缺漏，嘗試從品名自動抓取
             if ((isNaN(a) || a <= 0) && fallbackText) {
                 const m = String(fallbackText).match(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|毫升|L|l|公升|kg|KG|公斤|g|G|公克|克|斤|磅|個|个|包|盒|瓶|罐|支|條|条|袋)/i);
                 if (m) {
@@ -400,7 +445,6 @@
             };
         };
 
-        // 自動單價換算（統一以 100ml / 100g / 單個 顯示與排序）
         const calcUnitPrice = (price, amount, unit, fallbackText = '') => {
             const p = parseFloat(price);
             if (isNaN(p) || p <= 0) return { display: '', sortKey: Infinity };
@@ -428,7 +472,6 @@
             return { display: `$${perUnit.toFixed(2)} / ${u}`, sortKey: perUnit };
         };
 
-        // 安全解析日期（同時相容時間戳數字與日期文字）
         const formatDateBadge = (rawDate, t) => {
             if (!rawDate) return { text: t.noDateYet, isOld: false };
             let ts = Number(rawDate);
@@ -449,7 +492,6 @@
             return { text: `${mm}/${dd}`, isOld: diffDays > 30 };
         };
 
-        // 依健康分數回傳對應顏色樣式與等級（依「長命百歲」規則：0分最不推薦、50分為合格線、100分最推薦）
         const getHealthMeta = (score, t) => {
             const n = parseInt(score, 10);
             if (isNaN(n)) return null;
@@ -464,10 +506,22 @@
         };
 
         // 簡潔內聯 SVG 圖示
-        const Icon = ({ name, className = 'w-5 h-5' }) => {
-            const props = { className, fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', viewBox: '0 0 24 24' };
+        const Icon = ({ name, className = 'w-5 h-5', filled = false }) => {
+            const props = {
+                className,
+                fill: filled ? 'currentColor' : 'none',
+                stroke: 'currentColor',
+                strokeWidth: 2,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+                viewBox: '0 0 24 24'
+            };
             switch (name) {
                 case 'search': return <svg {...props}><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>;
+                case 'cart': return <svg {...props}><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>;
+                case 'heart': return <svg {...props}><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>;
+                case 'star': return <svg {...props}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>;
+                case 'check': return <svg {...props}><polyline points="20 6 9 17 4 12"/></svg>;
                 case 'store': return <svg {...props}><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/></svg>;
                 case 'plus': return <svg {...props}><path d="M12 5v14M5 12h14"/></svg>;
                 case 'settings': return <svg {...props}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>;
@@ -496,26 +550,35 @@
             const [passcodeInput, setPasscodeInput] = useState('');
             const [passcodeError, setPasscodeError] = useState(false);
 
-            // 本機獨立個人偏好（不同步至雲端）
+            // 本機獨立個人偏好與私人清單（100% 不同步至雲端）
             const [lang, setLang] = useState(() => safeStorage.get('mihou_lang', 'zh-Hant'));
             const [themeKey, setThemeKey] = useState(() => safeStorage.get('mihou_theme', 'emerald'));
             const [fontSize, setFontSize] = useState(() => safeStorage.get('mihou_font', 'normal'));
             const [sortBy, setSortBy] = useState(() => safeStorage.get('mihou_sort', 'default'));
             const [apiKey, setApiKey] = useState(() => safeStorage.get('mihou_gemini_key', ''));
+            const [favorites, setFavorites] = useState(() => safeStorage.getJson('mihou_favorites_local', []));
+            const [bookmarks, setBookmarks] = useState(() => safeStorage.getJson('mihou_bookmarks_local', []));
+            const [cartMap, setCartMap] = useState(() => safeStorage.getJson('mihou_cart_local', {}));
 
             // 雲端同步資料狀態
             const [cloudConnected, setCloudConnected] = useState(false);
             const [activeRegion, setActiveRegion] = useState(() => safeStorage.get('mihou_region', '澳門'));
-            const [activeCategory, setActiveCategory] = useState('熱門推薦');
+            const [activeCategory, setActiveCategory] = useState(FAV_CAT_ID);
             const [items, setItems] = useState(() => safeStorage.getJson('mihou_items_cache', []));
             const [supermarketsMap, setSupermarketsMap] = useState(() => safeStorage.getJson('mihou_sm_cache', DEFAULT_SUPERMARKETS));
-            const [categoryList, setCategoryList] = useState(() => safeStorage.getJson('mihou_cat_cache', DEFAULT_CATEGORIES));
+            const [categoryList, setCategoryList] = useState(() => {
+                const cached = safeStorage.getJson('mihou_cat_cache', DEFAULT_CATEGORIES);
+                return Array.isArray(cached) ? cached.filter(c => c && c.name !== '熱門推薦') : DEFAULT_CATEGORIES;
+            });
 
             // 介面與彈窗狀態
             const [toast, setToast] = useState('');
             const [showSearch, setShowSearch] = useState(false);
             const [searchQuery, setSearchQuery] = useState('');
+            const [showCart, setShowCart] = useState(false);
             const [previewImage, setPreviewImage] = useState(null);
+            const [openActionMenuId, setOpenActionMenuId] = useState(null);
+            const [openDeleteMenuId, setOpenDeleteMenuId] = useState(null);
 
             const [showAddItem, setShowAddItem] = useState(false);
             const [newItemForm, setNewItemForm] = useState({
@@ -552,7 +615,18 @@
                 setTimeout(() => setToast(prev => (prev === msg ? '' : prev)), 2600);
             }, []);
 
-            // 套用本機主題色與字體大小
+            // 點擊空白處關閉商品第二層「＋」與「🗑️」選單
+            useEffect(() => {
+                if (!openActionMenuId && !openDeleteMenuId) return;
+                const handleOutside = () => {
+                    setOpenActionMenuId(null);
+                    setOpenDeleteMenuId(null);
+                };
+                window.addEventListener('click', handleOutside);
+                return () => window.removeEventListener('click', handleOutside);
+            }, [openActionMenuId, openDeleteMenuId]);
+
+            // 套用本機主題色、語言、字體與私人清單快取
             useEffect(() => {
                 const palette = THEMES[themeKey] || THEMES.emerald;
                 const root = document.documentElement;
@@ -581,6 +655,94 @@
                 safeStorage.set('mihou_sort', sortBy);
             }, [sortBy]);
 
+            useEffect(() => {
+                safeStorage.setJson('mihou_favorites_local', favorites);
+            }, [favorites]);
+
+            useEffect(() => {
+                safeStorage.setJson('mihou_bookmarks_local', bookmarks);
+            }, [bookmarks]);
+
+            useEffect(() => {
+                safeStorage.setJson('mihou_cart_local', cartMap);
+            }, [cartMap]);
+
+            // 本機獨立操作：常買、收藏、購物車
+            const toggleFavorite = (itemId, itemName = '') => {
+                setFavorites(prev => {
+                    const exists = prev.includes(itemId);
+                    showToast(exists ? `🤍 已移出常買清單` : `❤️ 已加入常買清單`);
+                    return exists ? prev.filter(id => id !== itemId) : [itemId, ...prev];
+                });
+            };
+
+            const toggleBookmark = (itemId, itemName = '') => {
+                setBookmarks(prev => {
+                    const exists = prev.includes(itemId);
+                    showToast(exists ? `☆ 已移出收藏` : `⭐ 已加入收藏`);
+                    return exists ? prev.filter(id => id !== itemId) : [itemId, ...prev];
+                });
+            };
+
+            const toggleCart = (itemId, itemName = '') => {
+                setCartMap(prev => {
+                    const next = { ...prev };
+                    if (next[itemId]) {
+                        delete next[itemId];
+                        showToast(`🛒 已移出購物車`);
+                    } else {
+                        next[itemId] = { qty: 1, checked: false };
+                        showToast(`🛒 已加入購物車`);
+                    }
+                    return next;
+                });
+            };
+
+            const updateCartQty = (itemId, delta) => {
+                setCartMap(prev => {
+                    const entry = prev[itemId];
+                    if (!entry) return prev;
+                    const nextQty = (entry.qty || 1) + delta;
+                    const next = { ...prev };
+                    if (nextQty <= 0) {
+                        delete next[itemId];
+                    } else {
+                        next[itemId] = { ...entry, qty: nextQty };
+                    }
+                    return next;
+                });
+            };
+
+            const toggleCartChecked = (itemId) => {
+                setCartMap(prev => {
+                    const entry = prev[itemId];
+                    if (!entry) return prev;
+                    return { ...prev, [itemId]: { ...entry, checked: !entry.checked } };
+                });
+            };
+
+            const clearCheckedCart = () => {
+                setCartMap(prev => {
+                    const next = {};
+                    Object.keys(prev).forEach(k => {
+                        if (!prev[k]?.checked) next[k] = prev[k];
+                    });
+                    return next;
+                });
+                showToast('✓ 已清除勾選商品');
+            };
+
+            const clearAllCart = () => {
+                setCartMap(prev => {
+                    const next = { ...prev };
+                    items.forEach(it => {
+                        if ((it.region || '澳門') === activeRegion) delete next[it.id];
+                    });
+                    return next;
+                });
+                showToast('🛒 已清空本區購物車');
+            };
+
             // 從 Supabase 雲端載入設定與商品
             const fetchCloudData = useCallback(async () => {
                 try {
@@ -595,14 +757,13 @@
                             safeStorage.setJson('mihou_sm_cache', cfg.supermarkets);
                         }
                         if (Array.isArray(cfg.categories) && cfg.categories.length > 0) {
-                            const normalizedCats = cfg.categories.map(c =>
-                                typeof c === 'string' ? { id: c, name: c, icon: 'tag' } : c
-                            );
-                            if (!normalizedCats.some(c => c.name === '熱門推薦')) {
-                                normalizedCats.unshift({ id: '熱門推薦', name: '熱門推薦', icon: 'sparkles' });
+                            const normalizedCats = cfg.categories
+                                .map(c => (typeof c === 'string' ? { id: c, name: c, icon: 'tag' } : c))
+                                .filter(c => c && c.name && c.name !== '熱門推薦');
+                            if (normalizedCats.length > 0) {
+                                setCategoryList(normalizedCats);
+                                safeStorage.setJson('mihou_cat_cache', normalizedCats);
                             }
-                            setCategoryList(normalizedCats);
-                            safeStorage.setJson('mihou_cat_cache', normalizedCats);
                         }
                     }
                     if (Array.isArray(itemRows)) {
@@ -626,19 +787,20 @@
                 return () => clearInterval(timer);
             }, [fetchCloudData]);
 
-            // 寫入設定到 Supabase（僅同步超市與分類，不同步個人主題/語言）
+            // 寫入設定到 Supabase（僅同步超市與分類，不同步個人主題/語言/私人清單）
             const saveSettingsToDb = async (nextSupermarkets, nextCategories) => {
+                const cleanCats = nextCategories.filter(c => c && c.name !== '熱門推薦');
                 setSupermarketsMap(nextSupermarkets);
-                setCategoryList(nextCategories);
+                setCategoryList(cleanCats);
                 safeStorage.setJson('mihou_sm_cache', nextSupermarkets);
-                safeStorage.setJson('mihou_cat_cache', nextCategories);
+                safeStorage.setJson('mihou_cat_cache', cleanCats);
                 try {
                     await sbRequest('settings', {
                         method: 'POST',
                         headers: { 'Prefer': 'resolution=merge-duplicates' },
                         body: JSON.stringify({
                             id: 'config',
-                            data: { supermarkets: nextSupermarkets, categories: nextCategories }
+                            data: { supermarkets: nextSupermarkets, categories: cleanCats }
                         })
                     });
                     setCloudConnected(true);
@@ -675,6 +837,14 @@
                 setItems(prev => {
                     const next = prev.filter(x => x.id !== itemId);
                     safeStorage.setJson('mihou_items_cache', next);
+                    return next;
+                });
+                setFavorites(prev => prev.filter(id => id !== itemId));
+                setBookmarks(prev => prev.filter(id => id !== itemId));
+                setCartMap(prev => {
+                    if (!prev[itemId]) return prev;
+                    const next = { ...prev };
+                    delete next[itemId];
                     return next;
                 });
                 try {
@@ -737,7 +907,6 @@
                     }
                 }
 
-                // 備援：若有填寫個人金鑰，嘗試直連 Google API
                 if (trimmedKey) {
                     const directUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
                     const res = await fetch(directUrl, {
@@ -757,7 +926,7 @@
                 throw new Error(lastError || '請先在設定中填寫 Gemini API Key，或確認伺服器中轉已啟用');
             };
 
-            // AI 多圖綜合掃描（含自動填表 + 長命百歲健康評分）
+            // AI 多圖綜合掃描
             const runAiMultiScan = async () => {
                 if (scanImages.length === 0) return;
                 setIsScanning(true);
@@ -801,7 +970,7 @@
                 }
             };
 
-            // 「長命百歲」專屬私人健康醫生分析（100% 套用 WHO 標準 + 50分合格線 + 100/250/500/1000 表格換算 + 超標與缺乏）
+            // 「長命百歲」專屬私人健康醫生分析
             const runHealthAnalysis = async (item, extraImgBase64 = null) => {
                 if (!item) return;
                 setHealthLoading(true);
@@ -910,7 +1079,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             };
 
             // ==========================================
-            // 6. 篩選、重複檢查與業務操作
+            // 6. 篩選、購物車彙總、重複檢查與業務操作
             // ==========================================
             const currentStores = supermarketsMap[activeRegion] || [];
 
@@ -924,7 +1093,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                         const inStore = (item.prices || []).some(p => (p.store || '').toLowerCase().includes(q));
                         return inName || inStore;
                     }
-                    if (activeCategory === '熱門推薦') return true;
+                    if (activeCategory === FAV_CAT_ID) return favorites.includes(item.id);
+                    if (activeCategory === BOOKMARK_CAT_ID) return bookmarks.includes(item.id);
                     return item.category === activeCategory;
                 });
 
@@ -946,7 +1116,60 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 }
 
                 return list;
-            }, [items, activeRegion, activeCategory, searchQuery, sortBy]);
+            }, [items, activeRegion, activeCategory, searchQuery, sortBy, favorites, bookmarks]);
+
+            // 購物車資料彙總（依目前地區自動按最平價超市分組）
+            const cartSummary = useMemo(() => {
+                const regionItems = items.filter(it => (it.region || '澳門') === activeRegion && cartMap[it.id]);
+                const groups = {};
+                let totalPrice = 0;
+                let totalSave = 0;
+                let totalCount = 0;
+                let checkedCount = 0;
+
+                regionItems.forEach(item => {
+                    const entry = cartMap[item.id];
+                    const qty = entry?.qty || 1;
+                    const checked = Boolean(entry?.checked);
+                    totalCount += qty;
+                    if (checked) checkedCount += 1;
+
+                    const itemSpec = extractSpec(item, item.name);
+                    const enriched = (Array.isArray(item.prices) ? item.prices : [])
+                        .map(pr => {
+                            const prSpec = extractSpec(pr, '');
+                            const unitInfo = calcUnitPrice(pr.price, prSpec.amount || itemSpec.amount, prSpec.unit || itemSpec.unit, item.name);
+                            const numPrice = parseFloat(pr.price);
+                            return { ...pr, numPrice: isNaN(numPrice) ? Infinity : numPrice, sortKey: unitInfo.sortKey, unitDisplay: unitInfo.display };
+                        })
+                        .filter(p => isFinite(p.numPrice))
+                        .sort((a, b) => a.sortKey - b.sortKey || a.numPrice - b.numPrice);
+
+                    const best = enriched[0] || null;
+                    const worst = enriched.length > 1 ? enriched[enriched.length - 1] : null;
+                    const storeName = best?.store || t.cartUnpriced;
+
+                    if (best && !checked) {
+                        totalPrice += best.numPrice * qty;
+                        if (worst && worst.numPrice > best.numPrice) {
+                            totalSave += (worst.numPrice - best.numPrice) * qty;
+                        }
+                    }
+
+                    if (!groups[storeName]) groups[storeName] = [];
+                    groups[storeName].push({ item, entry: { qty, checked }, best });
+                });
+
+                return {
+                    groups,
+                    storeNames: Object.keys(groups),
+                    itemCount: regionItems.length,
+                    totalCount,
+                    checkedCount,
+                    totalPrice: Number(totalPrice.toFixed(2)),
+                    totalSave: Number(totalSave.toFixed(2))
+                };
+            }, [items, activeRegion, cartMap, t.cartUnpriced]);
 
             const duplicateItem = useMemo(() => {
                 const name = newItemForm.name.trim().toLowerCase();
@@ -1048,7 +1271,6 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 showToast('🗑️ 已移除該筆報價');
             };
 
-            // 開啟管理員密碼驗證彈窗
             const requestAdminDelete = (title, message, onConfirm) => {
                 setAdminPwdInput('');
                 setAdminPwdError(false);
@@ -1068,7 +1290,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             };
 
             // ==========================================
-            // 7. 鎖屏密碼驗證畫面（每次進入皆須驗證）
+            // 7. 鎖屏密碼驗證畫面（完整保留原本設計）
             // ==========================================
             if (!isUnlocked) {
                 return (
@@ -1135,6 +1357,14 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             // ==========================================
             // 8. 主介面渲染
             // ==========================================
+            const activeCategoryTitle = searchQuery
+                ? `「${searchQuery}」`
+                : activeCategory === FAV_CAT_ID
+                    ? t.favoritesCat
+                    : activeCategory === BOOKMARK_CAT_ID
+                        ? t.bookmarksCat
+                        : activeCategory;
+
             return (
                 <div className="h-[100dvh] w-full max-w-md mx-auto bg-gray-50 flex flex-col shadow-2xl overflow-hidden relative">
                     {/* 頂部 Toast 提示 */}
@@ -1169,33 +1399,48 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                     onClick={() => { setShowSearch(s => !s); if (showSearch) setSearchQuery(''); }}
-                                    className={`w-10 h-10 rounded-2xl flex items-center justify-center transition active:scale-95 ${showSearch ? 'bg-white text-theme-600 shadow-md' : 'bg-white/15 text-white'}`}
+                                    className={`w-9 h-9 rounded-2xl flex items-center justify-center transition active:scale-95 ${showSearch ? 'bg-white text-theme-600 shadow-md' : 'bg-white/15 text-white'}`}
                                     aria-label="Search"
                                 >
-                                    <Icon name="search" className="w-5 h-5" />
+                                    <Icon name="search" className="w-4 h-4" />
+                                </button>
+                                <button
+                                    onClick={() => setShowCart(true)}
+                                    className="relative w-9 h-9 bg-white/15 text-white rounded-2xl flex items-center justify-center transition active:scale-95"
+                                    aria-label="Cart"
+                                >
+                                    <Icon name="cart" className="w-4 h-4" />
+                                    {cartSummary.itemCount > 0 && (
+                                        <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-rose-500 text-white text-[10px] font-black rounded-full flex items-center justify-center shadow">
+                                            {cartSummary.itemCount}
+                                        </span>
+                                    )}
                                 </button>
                                 <button
                                     onClick={() => setShowStoreModal(true)}
-                                    className="w-10 h-10 bg-white/15 text-white rounded-2xl flex items-center justify-center transition active:scale-95"
+                                    className="w-9 h-9 bg-white/15 text-white rounded-2xl flex items-center justify-center transition active:scale-95"
                                     aria-label="Stores"
                                 >
-                                    <Icon name="store" className="w-5 h-5" />
+                                    <Icon name="store" className="w-4 h-4" />
                                 </button>
                                 <button
                                     onClick={() => {
+                                        const defaultCat = (activeCategory === FAV_CAT_ID || activeCategory === BOOKMARK_CAT_ID)
+                                            ? (categoryList[0]?.name || '飲料')
+                                            : activeCategory;
                                         setNewItemForm({
                                             name: '',
-                                            category: activeCategory === '熱門推薦' ? (categoryList[1]?.name || '飲料') : activeCategory,
+                                            category: defaultCat,
                                             tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: '', healthScore: '', healthSummary: ''
                                         });
                                         setScanImages([]);
                                         setScanError('');
                                         setShowAddItem(true);
                                     }}
-                                    className="w-10 h-10 bg-white text-theme-600 rounded-2xl flex items-center justify-center shadow-md active:scale-95 transition font-black"
+                                    className="w-9 h-9 bg-white text-theme-600 rounded-2xl flex items-center justify-center shadow-md active:scale-95 transition font-black"
                                     aria-label="Add Item"
                                 >
                                     <Icon name="plus" className="w-5 h-5" />
@@ -1230,6 +1475,26 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                         {/* 左側分類側邊欄 */}
                         <aside className="w-20 bg-white/90 border-r border-gray-100 flex flex-col justify-between shrink-0">
                             <div className="overflow-y-auto no-scrollbar py-2 space-y-1">
+                                {/* 本機獨立：常買清單 */}
+                                <button
+                                    onClick={() => { setSearchQuery(''); setActiveCategory(FAV_CAT_ID); }}
+                                    className={`w-full py-3.5 px-1 flex flex-col items-center gap-1 transition relative ${!searchQuery && activeCategory === FAV_CAT_ID ? 'bg-theme-50 text-theme-700 font-black' : 'text-gray-400 font-bold hover:text-gray-600'}`}
+                                >
+                                    {!searchQuery && activeCategory === FAV_CAT_ID && <span className="absolute left-0 top-2 bottom-2 w-1 bg-theme-600 rounded-r-full" />}
+                                    <Icon name="heart" className={`w-4 h-4 ${!searchQuery && activeCategory === FAV_CAT_ID ? 'text-rose-500' : 'text-rose-400'}`} filled={!searchQuery && activeCategory === FAV_CAT_ID} />
+                                    <span className="text-[11px] leading-tight text-center break-words">{t.favoritesCat}</span>
+                                </button>
+
+                                {/* 本機獨立：收藏 */}
+                                <button
+                                    onClick={() => { setSearchQuery(''); setActiveCategory(BOOKMARK_CAT_ID); }}
+                                    className={`w-full py-3.5 px-1 flex flex-col items-center gap-1 transition relative ${!searchQuery && activeCategory === BOOKMARK_CAT_ID ? 'bg-theme-50 text-theme-700 font-black' : 'text-gray-400 font-bold hover:text-gray-600'}`}
+                                >
+                                    {!searchQuery && activeCategory === BOOKMARK_CAT_ID && <span className="absolute left-0 top-2 bottom-2 w-1 bg-theme-600 rounded-r-full" />}
+                                    <Icon name="star" className={`w-4 h-4 ${!searchQuery && activeCategory === BOOKMARK_CAT_ID ? 'text-amber-500' : 'text-amber-400'}`} filled={!searchQuery && activeCategory === BOOKMARK_CAT_ID} />
+                                    <span className="text-[11px] leading-tight text-center break-words">{t.bookmarksCat}</span>
+                                </button>
+
                                 {categoryList.map(cat => {
                                     const active = !searchQuery && activeCategory === cat.name;
                                     return (
@@ -1259,7 +1524,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                         <main className="flex-1 overflow-y-auto p-3.5 space-y-3.5 pb-16">
                             <div className="flex items-center justify-between gap-2 px-1">
                                 <h2 className="text-sm font-black text-gray-600 truncate">
-                                    {searchQuery ? `「${searchQuery}」` : activeCategory}
+                                    {activeCategoryTitle}
                                 </h2>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                     <select
@@ -1279,12 +1544,27 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                             </div>
 
                             {filteredItems.length === 0 ? (
-                                <div className="py-16 text-center space-y-2">
+                                <div className="py-16 text-center space-y-2 px-4">
                                     <div className="w-16 h-16 bg-gray-200/60 text-gray-400 rounded-full flex items-center justify-center mx-auto">
-                                        <Icon name="bag" className="w-7 h-7" />
+                                        <Icon
+                                            name={!searchQuery && activeCategory === FAV_CAT_ID ? 'heart' : !searchQuery && activeCategory === BOOKMARK_CAT_ID ? 'star' : 'bag'}
+                                            className="w-7 h-7"
+                                        />
                                     </div>
-                                    <p className="text-sm font-black text-gray-500">{t.emptyTitle}</p>
-                                    <p className="text-xs font-bold text-gray-400">{t.emptySub}</p>
+                                    <p className="text-sm font-black text-gray-500">
+                                        {!searchQuery && activeCategory === FAV_CAT_ID
+                                            ? t.favEmptyTitle
+                                            : !searchQuery && activeCategory === BOOKMARK_CAT_ID
+                                                ? t.bookmarkEmptyTitle
+                                                : t.emptyTitle}
+                                    </p>
+                                    <p className="text-xs font-bold text-gray-400 leading-relaxed">
+                                        {!searchQuery && activeCategory === FAV_CAT_ID
+                                            ? t.favEmptySub
+                                            : !searchQuery && activeCategory === BOOKMARK_CAT_ID
+                                                ? t.bookmarkEmptySub
+                                                : t.emptySub}
+                                    </p>
                                 </div>
                             ) : (
                                 filteredItems.map(item => {
@@ -1312,9 +1592,16 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         ? Number((maxPrice - minPrice).toFixed(2))
                                         : 0;
 
+                                    const isFav = favorites.includes(item.id);
+                                    const isBookmarked = bookmarks.includes(item.id);
+                                    const inCart = Boolean(cartMap[item.id]);
+                                    const isActionMenuOpen = openActionMenuId === item.id;
+                                    const isDeleteMenuOpen = openDeleteMenuId === item.id;
+                                    const inFavOrBookmarkView = !searchQuery && (activeCategory === FAV_CAT_ID || activeCategory === BOOKMARK_CAT_ID);
+
                                     return (
                                         <div key={item.id} className="bg-white rounded-[1.75rem] p-3.5 shadow-sm border border-gray-100 space-y-3">
-                                            {/* 商品標頭：圖片 + 品名 + 規格/省錢/健康分析按鈕 + 編輯/刪除 */}
+                                            {/* 商品標頭：圖片 + 品名 + 規格/省錢/健康分析按鈕 + [＋][✏️][🗑️] */}
                                             <div className="flex items-start gap-3">
                                                 <div
                                                     onClick={() => item.imageUrl && setPreviewImage(item.imageUrl)}
@@ -1330,7 +1617,23 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                 <div className="flex-1 min-w-0">
                                                     <div className="flex items-start justify-between gap-1">
                                                         <h3 className="text-base font-black text-gray-800 leading-snug break-words">{item.name}</h3>
-                                                        <div className="flex items-center gap-0.5 shrink-0">
+
+                                                        {/* 右上角：[＋ 第二層選單] [✏️ 編輯] [🗑️ 刪除/移出] */}
+                                                        <div
+                                                            className="flex items-center gap-0.5 shrink-0 relative"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                        >
+                                                            <button
+                                                                onClick={() => {
+                                                                    setOpenDeleteMenuId(null);
+                                                                    setOpenActionMenuId(isActionMenuOpen ? null : item.id);
+                                                                }}
+                                                                className="p-1.5 text-gray-400 hover:text-gray-600 transition"
+                                                                aria-label="Quick Actions"
+                                                            >
+                                                                <Icon name="plus" className="w-4 h-4" />
+                                                            </button>
+
                                                             <button
                                                                 onClick={() => setEditingItem({
                                                                     ...item,
@@ -1342,20 +1645,111 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                             >
                                                                 <Icon name="pencil" className="w-4 h-4" />
                                                             </button>
+
                                                             <button
-                                                                onClick={() => requestAdminDelete(
-                                                                    t.adminPwdTitle,
-                                                                    `${t.confirmDelete}（${item.name}）`,
-                                                                    async () => {
-                                                                        await deleteItemFromDb(item.id);
-                                                                        showToast('🗑️ 商品已刪除');
+                                                                onClick={() => {
+                                                                    if (inFavOrBookmarkView) {
+                                                                        setOpenActionMenuId(null);
+                                                                        setOpenDeleteMenuId(isDeleteMenuOpen ? null : item.id);
+                                                                    } else {
+                                                                        requestAdminDelete(
+                                                                            t.adminPwdTitle,
+                                                                            `${t.confirmDelete}（${item.name}）`,
+                                                                            async () => {
+                                                                                await deleteItemFromDb(item.id);
+                                                                                showToast('🗑️ 商品已刪除');
+                                                                            }
+                                                                        );
                                                                     }
-                                                                )}
+                                                                }}
                                                                 className="p-1.5 text-gray-400 hover:text-red-500 transition"
                                                                 aria-label="Delete"
                                                             >
                                                                 <Icon name="trash" className="w-4 h-4" />
                                                             </button>
+
+                                                            {/* 第二層「＋」選單：加入常買 / 加入收藏 / 加入購物車 */}
+                                                            {isActionMenuOpen && (
+                                                                <div className="absolute right-0 top-8 z-30 w-36 bg-white rounded-2xl shadow-xl border border-gray-100 p-1.5 space-y-1">
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            toggleFavorite(item.id, item.name);
+                                                                            setOpenActionMenuId(null);
+                                                                        }}
+                                                                        className={`w-full px-3 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition ${isFav ? 'bg-rose-50 text-rose-600' : 'text-gray-700 hover:bg-gray-50'}`}
+                                                                    >
+                                                                        <Icon name="heart" className="w-3.5 h-3.5" filled={isFav} />
+                                                                        <span>{isFav ? t.inFav : t.addToFav}</span>
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            toggleBookmark(item.id, item.name);
+                                                                            setOpenActionMenuId(null);
+                                                                        }}
+                                                                        className={`w-full px-3 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition ${isBookmarked ? 'bg-amber-50 text-amber-600' : 'text-gray-700 hover:bg-gray-50'}`}
+                                                                    >
+                                                                        <Icon name="star" className="w-3.5 h-3.5" filled={isBookmarked} />
+                                                                        <span>{isBookmarked ? t.inBookmark : t.addToBookmark}</span>
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            toggleCart(item.id, item.name);
+                                                                            setOpenActionMenuId(null);
+                                                                        }}
+                                                                        className={`w-full px-3 py-2 rounded-xl text-xs font-black flex items-center gap-2 transition ${inCart ? 'bg-emerald-50 text-emerald-700' : 'text-gray-700 hover:bg-gray-50'}`}
+                                                                    >
+                                                                        <Icon name="cart" className="w-3.5 h-3.5" />
+                                                                        <span>{inCart ? t.inCart : t.addToCart}</span>
+                                                                    </button>
+                                                                </div>
+                                                            )}
+
+                                                            {/* 第二層「🗑️」選單（僅在常買清單／收藏顯示） */}
+                                                            {inFavOrBookmarkView && isDeleteMenuOpen && (
+                                                                <div className="absolute right-0 top-8 z-30 w-36 bg-white rounded-2xl shadow-xl border border-gray-100 p-1.5 space-y-1">
+                                                                    {activeCategory === FAV_CAT_ID && (
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                toggleFavorite(item.id, item.name);
+                                                                                setOpenDeleteMenuId(null);
+                                                                            }}
+                                                                            className="w-full px-3 py-2 rounded-xl text-xs font-black text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition"
+                                                                        >
+                                                                            <Icon name="heart" className="w-3.5 h-3.5" />
+                                                                            <span>{t.removeFromFav}</span>
+                                                                        </button>
+                                                                    )}
+                                                                    {activeCategory === BOOKMARK_CAT_ID && (
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                toggleBookmark(item.id, item.name);
+                                                                                setOpenDeleteMenuId(null);
+                                                                            }}
+                                                                            className="w-full px-3 py-2 rounded-xl text-xs font-black text-amber-600 hover:bg-amber-50 flex items-center gap-2 transition"
+                                                                        >
+                                                                            <Icon name="star" className="w-3.5 h-3.5" />
+                                                                            <span>{t.removeFromBookmark}</span>
+                                                                        </button>
+                                                                    )}
+                                                                    <button
+                                                                        onClick={() => {
+                                                                            setOpenDeleteMenuId(null);
+                                                                            requestAdminDelete(
+                                                                                t.adminPwdTitle,
+                                                                                `${t.confirmDelete}（${item.name}）`,
+                                                                                async () => {
+                                                                                    await deleteItemFromDb(item.id);
+                                                                                    showToast('🗑️ 商品已刪除');
+                                                                                }
+                                                                            );
+                                                                        }}
+                                                                        className="w-full px-3 py-2 rounded-xl text-xs font-black text-red-600 hover:bg-red-50 flex items-center gap-2 transition"
+                                                                    >
+                                                                        <Icon name="trash" className="w-3.5 h-3.5" />
+                                                                        <span>{t.deleteWholeItem}</span>
+                                                                    </button>
+                                                                </div>
+                                                            )}
                                                         </div>
                                                     </div>
 
@@ -1503,6 +1897,116 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                             )}
                         </main>
                     </div>
+
+                    {/* ========================================== */}
+                    {/* 彈窗 0：本機獨立購物車（自動按最平價超市分組） */}
+                    {/* ========================================== */}
+                    {showCart && (
+                        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[105] flex items-end sm:items-center justify-center p-3">
+                            <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-4">
+                                <div className="flex justify-between items-center shrink-0">
+                                    <div>
+                                        <h3 className="text-lg font-black text-gray-800">🛒 {t.cartTitle}（{t.regions[activeRegion]}）</h3>
+                                        <p className="text-[11px] font-bold text-gray-400">{t.localNote}</p>
+                                    </div>
+                                    <button onClick={() => setShowCart(false)} className="p-2 text-gray-400 hover:text-gray-600">
+                                        <Icon name="x" className="w-5 h-5" />
+                                    </button>
+                                </div>
+
+                                {cartSummary.itemCount === 0 ? (
+                                    <div className="py-12 text-center space-y-2 px-4">
+                                        <div className="w-16 h-16 bg-gray-100 text-gray-400 rounded-full flex items-center justify-center mx-auto">
+                                            <Icon name="cart" className="w-7 h-7" />
+                                        </div>
+                                        <p className="text-sm font-black text-gray-600">{t.cartEmptyTitle}</p>
+                                        <p className="text-xs font-bold text-gray-400 leading-relaxed">{t.cartEmptySub}</p>
+                                    </div>
+                                ) : (
+                                    <>
+                                        {/* 總花費與最多省摘要 */}
+                                        <div className="grid grid-cols-2 gap-2.5 shrink-0">
+                                            <div className="bg-theme-50 border border-theme-100 rounded-2xl p-3">
+                                                <p className="text-[11px] font-bold text-theme-700">{t.cartEstTotal}</p>
+                                                <p className="text-xl font-black text-theme-800 mt-0.5">$ {cartSummary.totalPrice}</p>
+                                            </div>
+                                            <div className="bg-amber-50 border border-amber-100 rounded-2xl p-3">
+                                                <p className="text-[11px] font-bold text-amber-700">💰 {t.cartMaxSave}</p>
+                                                <p className="text-xl font-black text-amber-700 mt-0.5">$ {cartSummary.totalSave}</p>
+                                            </div>
+                                        </div>
+
+                                        {/* 依最平價超市分組列表 */}
+                                        <div className="flex-1 overflow-y-auto space-y-3 pr-0.5">
+                                            {cartSummary.storeNames.map(storeName => (
+                                                <div key={storeName} className="bg-gray-50/80 border border-gray-100 rounded-2xl p-3 space-y-2">
+                                                    <div className="flex items-center justify-between">
+                                                        <span className="text-xs font-black text-theme-700">🏪 {storeName}</span>
+                                                        <span className="text-[10px] font-bold text-gray-400">{cartSummary.groups[storeName].length} {t.itemsCount}</span>
+                                                    </div>
+                                                    <div className="space-y-2">
+                                                        {cartSummary.groups[storeName].map(({ item, entry, best }) => (
+                                                            <div key={item.id} className={`bg-white rounded-xl p-2.5 border border-gray-100 flex items-center gap-2.5 ${entry.checked ? 'opacity-55' : ''}`}>
+                                                                <button
+                                                                    onClick={() => toggleCartChecked(item.id)}
+                                                                    className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition ${entry.checked ? 'bg-theme-600 border-theme-600 text-white' : 'border-gray-300'}`}
+                                                                >
+                                                                    {entry.checked && <Icon name="check" className="w-3.5 h-3.5" />}
+                                                                </button>
+
+                                                                <div className="flex-1 min-w-0">
+                                                                    <p className={`text-xs font-black text-gray-800 truncate ${entry.checked ? 'line-through' : ''}`}>
+                                                                        {item.name}
+                                                                    </p>
+                                                                    <p className="text-[11px] font-bold text-emerald-700 mt-0.5">
+                                                                        {best ? `$ ${best.price}` : t.noPriceYet}
+                                                                        {best?.unitDisplay && <span className="text-gray-400 font-medium ml-1.5">({best.unitDisplay})</span>}
+                                                                    </p>
+                                                                </div>
+
+                                                                <div className="flex items-center gap-1 shrink-0">
+                                                                    <button
+                                                                        onClick={() => updateCartQty(item.id, -1)}
+                                                                        className="w-6 h-6 rounded-lg bg-gray-100 text-gray-700 font-black text-xs flex items-center justify-center"
+                                                                    >
+                                                                        −
+                                                                    </button>
+                                                                    <span className="w-5 text-center text-xs font-black text-gray-800">{entry.qty}</span>
+                                                                    <button
+                                                                        onClick={() => updateCartQty(item.id, 1)}
+                                                                        className="w-6 h-6 rounded-lg bg-theme-50 text-theme-700 font-black text-xs flex items-center justify-center"
+                                                                    >
+                                                                        +
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        <div className="flex gap-2 pt-1 shrink-0">
+                                            {cartSummary.checkedCount > 0 && (
+                                                <button
+                                                    onClick={clearCheckedCart}
+                                                    className="flex-1 py-2.5 bg-theme-50 text-theme-700 rounded-2xl text-xs font-black"
+                                                >
+                                                    ✓ {t.cartClearChecked} ({cartSummary.checkedCount})
+                                                </button>
+                                            )}
+                                            <button
+                                                onClick={clearAllCart}
+                                                className="flex-1 py-2.5 bg-gray-100 text-gray-600 rounded-2xl text-xs font-black"
+                                            >
+                                                {t.cartClearAll}
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     {/* ========================================== */}
                     {/* 彈窗 1：新增商品（支援 AI 多圖綜合掃描） */}
@@ -1677,7 +2181,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                     onChange={(e) => setNewItemForm(p => ({ ...p, category: e.target.value }))}
                                                     className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-bold outline-none"
                                                 >
-                                                    {categoryList.filter(c => c.name !== '熱門推薦').map(c => (
+                                                    {categoryList.map(c => (
                                                         <option key={c.name} value={c.name}>{c.name}</option>
                                                     ))}
                                                 </select>
@@ -1792,7 +2296,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                 onChange={(e) => setEditingItem(p => ({ ...p, category: e.target.value }))}
                                                 className="w-full p-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-bold outline-none"
                                             >
-                                                {categoryList.filter(c => c.name !== '熱門推薦').map(c => (
+                                                {categoryList.map(c => (
                                                     <option key={c.name} value={c.name}>{c.name}</option>
                                                 ))}
                                             </select>
@@ -2245,7 +2749,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                     </div>
 
                                     <div className="flex flex-wrap gap-1.5 pt-1">
-                                        {categoryList.filter(c => c.name !== '熱門推薦').map(cat => (
+                                        {categoryList.map(cat => (
                                             <div key={cat.name} className="inline-flex items-center gap-1 bg-gray-100 text-gray-700 px-3 py-1.5 rounded-full text-xs font-bold">
                                                 <span>{cat.name}</span>
                                                 <button
@@ -2255,7 +2759,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                         async () => {
                                                             const nextCats = categoryList.filter(c => c.name !== cat.name);
                                                             await saveSettingsToDb(supermarketsMap, nextCats);
-                                                            if (activeCategory === cat.name) setActiveCategory('熱門推薦');
+                                                            if (activeCategory === cat.name) setActiveCategory(FAV_CAT_ID);
                                                             showToast('🗑️ 分類已刪除');
                                                         }
                                                     )}
@@ -2314,7 +2818,6 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                     {hm.emoji} {hm.label}
                                                 </span>
                                             </div>
-                                            {/* 進度條含 50 分合格線標記 */}
                                             <div className="relative w-full h-2.5 bg-white/70 rounded-full overflow-hidden">
                                                 <div className={`h-full rounded-full transition-all duration-500 ${hm.bar}`} style={{ width: `${hm.score}%` }} />
                                                 <div className="absolute top-0 bottom-0 left-1/2 w-0.5 bg-gray-800/40" title="50分合格線" />
@@ -2332,7 +2835,6 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         </div>
                                     )}
 
-                                    {/* 2. WHO 成人每日攝取量與多角度換算表格（100 / 250 / 500 / 1000） */}
                                     {rows.length > 0 && (
                                         <div className="space-y-2">
                                             <p className="text-xs font-black text-gray-700">📊 {t.healthTableTitle}</p>
@@ -2368,7 +2870,6 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         </div>
                                     )}
 
-                                    {/* 3. 超標與缺乏配料分析 */}
                                     {(excessList.length > 0 || lackingList.length > 0) && (
                                         <div className="grid grid-cols-1 gap-2.5">
                                             {excessList.length > 0 && (
@@ -2390,7 +2891,6 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         </div>
                                     )}
 
-                                    {/* 舊版純文字摘要備援顯示（若無詳細表格時顯示） */}
                                     {!detail && healthModal.healthSummary && (
                                         <div className="bg-gray-50 rounded-2xl p-4 border border-gray-100 space-y-1.5">
                                             <p className="text-xs font-black text-gray-700">📋 {t.healthSummary}</p>
