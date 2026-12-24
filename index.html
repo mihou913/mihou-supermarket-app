@@ -67,6 +67,7 @@
 
         const FAV_CAT_ID = '__FAV__';
         const BOOKMARK_CAT_ID = '__BOOKMARK__';
+        const ALL_CAT_ID = '__ALL__';
 
         const safeStorage = {
             get: (key, fallback = '') => {
@@ -87,6 +88,15 @@
             setJson: (key, val) => {
                 try { localStorage.setItem(key, JSON.stringify(val)); } catch {}
             }
+        };
+
+        const getDeviceId = () => {
+            let id = safeStorage.get('mihou_device_id', '');
+            if (!id) {
+                id = 'u-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+                safeStorage.set('mihou_device_id', id);
+            }
+            return id;
         };
 
         const DEFAULT_SUPERMARKETS = {
@@ -231,8 +241,11 @@
                 sortDefault: '預設排序',
                 sortPriceAsc: '價格最低',
                 sortPriceDesc: '價格最高',
+                sortUpDesc: '好評最多',
+                sortDownDesc: '差評最多',
                 favoritesCat: '常買清單',
                 bookmarksCat: '收藏',
+                allItemsCat: '全部商品',
                 addToFav: '加入常買',
                 inFav: '已加常買',
                 removeFromFav: '移出常買',
@@ -253,7 +266,21 @@
                 cartMaxSave: '最多可省',
                 cartClearChecked: '清除已買',
                 cartClearAll: '清空購物車',
-                cartUnpriced: '尚未記價商品'
+                cartUnpriced: '尚未記價商品',
+                reviewBtn: '💬 點評',
+                reviewTitle: '商品點評',
+                upvoteBtn: '👍 好評',
+                downvoteBtn: '👎 差評',
+                votedTipUp: '你已選擇：👍 好評（再點一次可取消，或點另一項切換）',
+                votedTipDown: '你已選擇：👎 差評（再點一次可取消，或點另一項切換）',
+                notVotedTip: '每人對每個商品限選一次（好評 / 差評二選一）',
+                commentSectionTitle: '評論區留言',
+                commentAuthorPh: '暱稱（選填，預設：省錢喵友）',
+                commentInputPh: '分享一下好不好吃、值不值得買...',
+                commentSendBtn: '發送',
+                commentEmpty: '還沒有人留言，來搶頭香分享心得吧！',
+                defaultAuthor: '省錢喵友',
+                confirmDeleteComment: '確定要刪除這則留言嗎？'
             },
             'zh-Hans': {
                 appTitle: '购物省钱喵🐾',
@@ -347,8 +374,11 @@
                 sortDefault: '默认排序',
                 sortPriceAsc: '价格最低',
                 sortPriceDesc: '价格最高',
+                sortUpDesc: '好评最多',
+                sortDownDesc: '差评最多',
                 favoritesCat: '常买清单',
                 bookmarksCat: '收藏',
+                allItemsCat: '全部商品',
                 addToFav: '加入常买',
                 inFav: '已加常买',
                 removeFromFav: '移出常买',
@@ -369,7 +399,21 @@
                 cartMaxSave: '最多可省',
                 cartClearChecked: '清除已买',
                 cartClearAll: '清空购物车',
-                cartUnpriced: '尚未记价商品'
+                cartUnpriced: '尚未记价商品',
+                reviewBtn: '💬 点评',
+                reviewTitle: '商品点评',
+                upvoteBtn: '👍 好评',
+                downvoteBtn: '👎 差评',
+                votedTipUp: '你已选择：👍 好评（再点一次可取消，或点另一项切换）',
+                votedTipDown: '你已选择：👎 差评（再点一次可取消，或点另一项切换）',
+                notVotedTip: '每人对每个商品限选一次（好评 / 差评二选一）',
+                commentSectionTitle: '评论区留言',
+                commentAuthorPh: '昵称（选填，默认：省钱喵友）',
+                commentInputPh: '分享一下好不好吃、值不值得买...',
+                commentSendBtn: '发送',
+                commentEmpty: '还没有人留言，来抢沙发分享心得吧！',
+                defaultAuthor: '省钱喵友',
+                confirmDeleteComment: '确定要删除这条留言吗？'
             }
         };
 
@@ -521,6 +565,7 @@
                 case 'cart': return <svg {...props}><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>;
                 case 'heart': return <svg {...props}><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>;
                 case 'star': return <svg {...props}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>;
+                case 'grid': return <svg {...props}><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>;
                 case 'check': return <svg {...props}><polyline points="20 6 9 17 4 12"/></svg>;
                 case 'store': return <svg {...props}><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/></svg>;
                 case 'plus': return <svg {...props}><path d="M12 5v14M5 12h14"/></svg>;
@@ -597,6 +642,12 @@
             const [healthModal, setHealthModal] = useState(null);
             const [healthLoading, setHealthLoading] = useState(false);
             const [healthError, setHealthError] = useState('');
+            const [deviceId] = useState(() => getDeviceId());
+            const [reviewModalId, setReviewModalId] = useState(null);
+            const [commentAuthor, setCommentAuthor] = useState(() => safeStorage.get('mihou_comment_author', ''));
+            const [commentInput, setCommentInput] = useState('');
+            const [reviewSubmitting, setReviewSubmitting] = useState(false);
+            const voteSeqRef = React.useRef({});
 
             const [showStoreModal, setShowStoreModal] = useState(false);
             const [newStoreName, setNewStoreName] = useState('');
@@ -783,7 +834,7 @@
 
             useEffect(() => {
                 fetchCloudData();
-                const timer = setInterval(fetchCloudData, 20000);
+                const timer = setInterval(fetchCloudData, 10000);
                 return () => clearInterval(timer);
             }, [fetchCloudData]);
 
@@ -1095,6 +1146,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     }
                     if (activeCategory === FAV_CAT_ID) return favorites.includes(item.id);
                     if (activeCategory === BOOKMARK_CAT_ID) return bookmarks.includes(item.id);
+                    if (activeCategory === ALL_CAT_ID) return true;
                     return item.category === activeCategory;
                 });
 
@@ -1112,6 +1164,19 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                         if (pa === null) return 1;
                         if (pb === null) return -1;
                         return sortBy === 'price_asc' ? pa - pb : pb - pa;
+                    });
+                }
+
+                if (sortBy === 'votes_up_desc' || sortBy === 'votes_down_desc') {
+                    const countVotes = (item, type) => {
+                        const votesObj = (item && item.votes && typeof item.votes === 'object') ? item.votes : {};
+                        return Object.values(votesObj).filter(v => v === type).length;
+                    };
+                    const targetType = sortBy === 'votes_up_desc' ? 'up' : 'down';
+                    return [...list].sort((a, b) => {
+                        const diff = countVotes(b, targetType) - countVotes(a, targetType);
+                        if (diff !== 0) return diff;
+                        return (b.updatedAt || 0) - (a.updatedAt || 0);
                     });
                 }
 
@@ -1271,6 +1336,146 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 showToast('🗑️ 已移除該筆報價');
             };
 
+            const activeReviewItem = useMemo(
+                () => (reviewModalId ? items.find(i => i.id === reviewModalId) || null : null),
+                [items, reviewModalId]
+            );
+
+            const getVoteStats = (item) => {
+                const votesObj = (item && item.votes && typeof item.votes === 'object') ? item.votes : {};
+                let up = 0;
+                let down = 0;
+                Object.values(votesObj).forEach(v => {
+                    if (v === 'up') up += 1;
+                    else if (v === 'down') down += 1;
+                });
+                return { up, down, myVote: votesObj[deviceId] || null };
+            };
+
+            const handleVoteItem = async (item, voteType) => {
+                if (!item) return;
+                const currentVotes = (item.votes && typeof item.votes === 'object') ? item.votes : {};
+                const isCancelling = currentVotes[deviceId] === voteType;
+                const desiredVote = isCancelling ? null : voteType;
+
+                const seq = (voteSeqRef.current[item.id] || 0) + 1;
+                voteSeqRef.current[item.id] = seq;
+
+                // 1) 立即更新畫面與本機快取（0 延遲）
+                const applyVote = (baseItem) => {
+                    const nextVotes = { ...((baseItem.votes && typeof baseItem.votes === 'object') ? baseItem.votes : {}) };
+                    if (desiredVote === null) delete nextVotes[deviceId];
+                    else nextVotes[deviceId] = desiredVote;
+                    return { ...baseItem, votes: nextVotes, updatedAt: Date.now() };
+                };
+
+                const optimisticItem = applyVote(item);
+                setItems(prev => {
+                    const next = prev.map(x => (x.id === item.id ? optimisticItem : x));
+                    safeStorage.setJson('mihou_items_cache', next);
+                    return next;
+                });
+                if (isCancelling) {
+                    showToast(voteType === 'up' ? '↩️ 已取消好評' : '↩️ 已取消差評');
+                } else {
+                    showToast(voteType === 'up' ? '👍 已送出好評' : '👎 已送出差評');
+                }
+
+                // 2) 背景同步至 Supabase（自動合併其他人的最新票數）
+                try {
+                    let latestItem = item;
+                    try {
+                        const rows = await sbRequest(`items?id=eq.${encodeURIComponent(item.id)}&select=*`);
+                        if (Array.isArray(rows) && rows[0]?.data) {
+                            latestItem = { ...rows[0].data, id: rows[0].id };
+                        }
+                    } catch {}
+
+                    if (voteSeqRef.current[item.id] !== seq) return;
+
+                    const mergedItem = applyVote(latestItem);
+                    await sbRequest('items', {
+                        method: 'POST',
+                        headers: { 'Prefer': 'resolution=merge-duplicates' },
+                        body: JSON.stringify({ id: mergedItem.id, data: mergedItem })
+                    });
+                    setCloudConnected(true);
+
+                    if (voteSeqRef.current[item.id] === seq) {
+                        setItems(prev => {
+                            const next = prev.map(x => (x.id === mergedItem.id ? mergedItem : x));
+                            safeStorage.setJson('mihou_items_cache', next);
+                            return next;
+                        });
+                    }
+                } catch (err) {
+                    console.error('Vote sync error:', err);
+                    showToast('⚠️ 雲端同步稍慢，已先保留於本機');
+                }
+            };
+
+            const handleAddComment = async (item) => {
+                const text = commentInput.trim();
+                if (!item || !text) return;
+                const authorName = commentAuthor.trim() || t.defaultAuthor;
+                if (commentAuthor.trim()) safeStorage.set('mihou_comment_author', commentAuthor.trim());
+
+                const myVote = (item.votes || {})[deviceId] || null;
+                const newComment = {
+                    id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    author: authorName,
+                    text,
+                    vote: myVote,
+                    deviceId,
+                    createdAt: Date.now()
+                };
+
+                // 立即顯示在留言區
+                setCommentInput('');
+                const optimisticItem = {
+                    ...item,
+                    comments: [newComment, ...(Array.isArray(item.comments) ? item.comments : [])],
+                    updatedAt: Date.now()
+                };
+                setItems(prev => {
+                    const next = prev.map(x => (x.id === item.id ? optimisticItem : x));
+                    safeStorage.setJson('mihou_items_cache', next);
+                    return next;
+                });
+                showToast('💬 留言已發布！');
+
+                // 背景合併並同步雲端
+                try {
+                    let latestItem = item;
+                    try {
+                        const rows = await sbRequest(`items?id=eq.${encodeURIComponent(item.id)}&select=*`);
+                        if (Array.isArray(rows) && rows[0]?.data) {
+                            latestItem = { ...rows[0].data, id: rows[0].id };
+                        }
+                    } catch {}
+                    const existing = Array.isArray(latestItem.comments) ? latestItem.comments : [];
+                    const mergedComments = existing.some(c => c.id === newComment.id) ? existing : [newComment, ...existing];
+                    const mergedItem = { ...latestItem, comments: mergedComments, updatedAt: Date.now() };
+                    await saveItemToDb(mergedItem);
+                } catch (err) {
+                    console.error('Comment sync error:', err);
+                }
+            };
+
+            const handleDeleteComment = async (item, commentId) => {
+                if (!item) return;
+                let latestItem = item;
+                try {
+                    const rows = await sbRequest(`items?id=eq.${encodeURIComponent(item.id)}&select=*`);
+                    if (Array.isArray(rows) && rows[0]?.data) {
+                        latestItem = { ...rows[0].data, id: rows[0].id };
+                    }
+                } catch {}
+                const nextComments = (Array.isArray(latestItem.comments) ? latestItem.comments : []).filter(c => c.id !== commentId);
+                await saveItemToDb({ ...latestItem, comments: nextComments, updatedAt: Date.now() });
+                showToast('🗑️ 留言已刪除');
+            };
+
             const requestAdminDelete = (title, message, onConfirm) => {
                 setAdminPwdInput('');
                 setAdminPwdError(false);
@@ -1363,7 +1568,9 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     ? t.favoritesCat
                     : activeCategory === BOOKMARK_CAT_ID
                         ? t.bookmarksCat
-                        : activeCategory;
+                        : activeCategory === ALL_CAT_ID
+                            ? t.allItemsCat
+                            : activeCategory;
 
             return (
                 <div className="h-[100dvh] w-full max-w-md mx-auto bg-gray-50 flex flex-col shadow-2xl overflow-hidden relative">
@@ -1428,7 +1635,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                 </button>
                                 <button
                                     onClick={() => {
-                                        const defaultCat = (activeCategory === FAV_CAT_ID || activeCategory === BOOKMARK_CAT_ID)
+                                        const defaultCat = (activeCategory === FAV_CAT_ID || activeCategory === BOOKMARK_CAT_ID || activeCategory === ALL_CAT_ID)
                                             ? (categoryList[0]?.name || '飲料')
                                             : activeCategory;
                                         setNewItemForm({
@@ -1495,6 +1702,16 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                     <span className="text-[11px] leading-tight text-center break-words">{t.bookmarksCat}</span>
                                 </button>
 
+                                {/* 全部商品 */}
+                                <button
+                                    onClick={() => { setSearchQuery(''); setActiveCategory(ALL_CAT_ID); }}
+                                    className={`w-full py-3.5 px-1 flex flex-col items-center gap-1 transition relative ${!searchQuery && activeCategory === ALL_CAT_ID ? 'bg-theme-50 text-theme-700 font-black' : 'text-gray-400 font-bold hover:text-gray-600'}`}
+                                >
+                                    {!searchQuery && activeCategory === ALL_CAT_ID && <span className="absolute left-0 top-2 bottom-2 w-1 bg-theme-600 rounded-r-full" />}
+                                    <Icon name="grid" className="w-4 h-4" />
+                                    <span className="text-[11px] leading-tight text-center break-words">{t.allItemsCat}</span>
+                                </button>
+
                                 {categoryList.map(cat => {
                                     const active = !searchQuery && activeCategory === cat.name;
                                     return (
@@ -1536,6 +1753,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         <option value="default">↕ {t.sortDefault}</option>
                                         <option value="price_asc">↓ {t.sortPriceAsc}</option>
                                         <option value="price_desc">↑ {t.sortPriceDesc}</option>
+                                        <option value="votes_up_desc">👍 {t.sortUpDesc}</option>
+                                        <option value="votes_down_desc">👎 {t.sortDownDesc}</option>
                                     </select>
                                     <span className="text-xs font-bold bg-gray-200/70 text-gray-600 px-2.5 py-0.5 rounded-full">
                                         {filteredItems.length} {t.itemsCount}
@@ -1598,6 +1817,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                     const isActionMenuOpen = openActionMenuId === item.id;
                                     const isDeleteMenuOpen = openDeleteMenuId === item.id;
                                     const inFavOrBookmarkView = !searchQuery && (activeCategory === FAV_CAT_ID || activeCategory === BOOKMARK_CAT_ID);
+                                    const voteStats = getVoteStats(item);
+                                    const commentCount = Array.isArray(item.comments) ? item.comments.length : 0;
 
                                     return (
                                         <div key={item.id} className="bg-white rounded-[1.75rem] p-3.5 shadow-sm border border-gray-100 space-y-3">
@@ -1773,6 +1994,22 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                         >
                                                             {t.healthAnalyzeBtn}
                                                         </button>
+                                                        {(voteStats.up + voteStats.down) > 0 && (
+                                                            <>
+                                                                <button
+                                                                    onClick={() => { setReviewModalId(item.id); fetchCloudData(); }}
+                                                                    className="inline-flex items-center gap-0.5 text-[11px] font-black px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 active:scale-95 transition"
+                                                                >
+                                                                    👍 {voteStats.up}
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => { setReviewModalId(item.id); fetchCloudData(); }}
+                                                                    className="inline-flex items-center gap-0.5 text-[11px] font-black px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200 active:scale-95 transition"
+                                                                >
+                                                                    👎 {voteStats.down}
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
@@ -1874,23 +2111,40 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                 )}
                                             </div>
 
-                                            {/* 新增他店比價按鈕 */}
-                                            <button
-                                                onClick={() => {
-                                                    setPriceScanError('');
-                                                    setPriceForm({
-                                                        store: '',
-                                                        price: '',
-                                                        amount: itemSpec.amount || '',
-                                                        unit: itemSpec.unit || 'ml',
-                                                        tag: '原價'
-                                                    });
-                                                    setPriceModal({ item, editPriceId: null });
-                                                }}
-                                                className="w-full py-2 border border-dashed border-theme-300 text-theme-700 rounded-2xl text-xs font-black hover:bg-theme-50 active:scale-[0.99] transition"
-                                            >
-                                                {t.addOtherStore}
-                                            </button>
+                                            {/* 底部按鈕：新增他店比價 + 點評 */}
+                                            <div className="flex items-center gap-2">
+                                                <button
+                                                    onClick={() => {
+                                                        setPriceScanError('');
+                                                        setPriceForm({
+                                                            store: '',
+                                                            price: '',
+                                                            amount: itemSpec.amount || '',
+                                                            unit: itemSpec.unit || 'ml',
+                                                            tag: '原價'
+                                                        });
+                                                        setPriceModal({ item, editPriceId: null });
+                                                    }}
+                                                    className="flex-1 py-2 border border-dashed border-theme-300 text-theme-700 rounded-2xl text-xs font-black hover:bg-theme-50 active:scale-[0.99] transition"
+                                                >
+                                                    {t.addOtherStore}
+                                                </button>
+                                                <button
+                                                    onClick={() => {
+                                                        setCommentInput('');
+                                                        setReviewModalId(item.id);
+                                                        fetchCloudData();
+                                                    }}
+                                                    className="shrink-0 px-3.5 py-2 border border-theme-200 bg-theme-50/70 text-theme-700 rounded-2xl text-xs font-black hover:bg-theme-100/70 active:scale-95 transition inline-flex items-center gap-1"
+                                                >
+                                                    <span>{t.reviewBtn}</span>
+                                                    {commentCount > 0 && (
+                                                        <span className="bg-theme-600 text-white text-[10px] px-1.5 rounded-full leading-4">
+                                                            {commentCount}
+                                                        </span>
+                                                    )}
+                                                </button>
+                                            </div>
                                         </div>
                                     );
                                 })
@@ -2975,6 +3229,141 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                             </div>
                         </div>
                     )}
+
+                    {/* ========================================== */}
+                    {/* 彈窗 8：商品點評（好評 / 差評二選一 + 雲端評論區） */}
+                    {/* ========================================== */}
+                    {activeReviewItem && (() => {
+                        const stats = getVoteStats(activeReviewItem);
+                        const comments = Array.isArray(activeReviewItem.comments) ? activeReviewItem.comments : [];
+                        return (
+                            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[115] flex items-end sm:items-center justify-center p-3">
+                                <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-4">
+                                    <div className="flex justify-between items-start gap-2 shrink-0">
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            {activeReviewItem.imageUrl && (
+                                                <img src={activeReviewItem.imageUrl} className="w-11 h-11 rounded-2xl object-cover border shrink-0" />
+                                            )}
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-black text-theme-600">💬 {t.reviewTitle}</p>
+                                                <h3 className="text-base font-black text-gray-800 truncate">{activeReviewItem.name}</h3>
+                                            </div>
+                                        </div>
+                                        <button onClick={() => setReviewModalId(null)} className="p-2 text-gray-400 hover:text-gray-600 shrink-0">
+                                            <Icon name="x" className="w-5 h-5" />
+                                        </button>
+                                    </div>
+
+                                    {/* 頂部：👍好評 / 👎差評 二選一按鈕 */}
+                                    <div className="space-y-2 shrink-0">
+                                        <div className="grid grid-cols-2 gap-2.5">
+                                            <button
+                                                onClick={() => handleVoteItem(activeReviewItem, 'up')}
+                                                className={`py-3 rounded-2xl text-sm font-black border-2 transition active:scale-95 flex items-center justify-center gap-2 ${
+                                                    stats.myVote === 'up'
+                                                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-md'
+                                                        : 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
+                                                }`}
+                                            >
+                                                <span>{t.upvoteBtn}</span>
+                                                <span className={`px-2 py-0.5 rounded-full text-xs ${stats.myVote === 'up' ? 'bg-white/25 text-white' : 'bg-white text-emerald-700'}`}>
+                                                    {stats.up}
+                                                </span>
+                                            </button>
+                                            <button
+                                                onClick={() => handleVoteItem(activeReviewItem, 'down')}
+                                                className={`py-3 rounded-2xl text-sm font-black border-2 transition active:scale-95 flex items-center justify-center gap-2 ${
+                                                    stats.myVote === 'down'
+                                                        ? 'bg-rose-500 border-rose-500 text-white shadow-md'
+                                                        : 'bg-rose-50/70 border-rose-200 text-rose-600 hover:bg-rose-100/70'
+                                                }`}
+                                            >
+                                                <span>{t.downvoteBtn}</span>
+                                                <span className={`px-2 py-0.5 rounded-full text-xs ${stats.myVote === 'down' ? 'bg-white/25 text-white' : 'bg-white text-rose-600'}`}>
+                                                    {stats.down}
+                                                </span>
+                                            </button>
+                                        </div>
+                                        <p className="text-[11px] font-bold text-gray-400 text-center">
+                                            {stats.myVote === 'up' ? t.votedTipUp : stats.myVote === 'down' ? t.votedTipDown : t.notVotedTip}
+                                        </p>
+                                    </div>
+
+                                    {/* 下方：評論區留言列表 */}
+                                    <div className="flex-1 overflow-y-auto space-y-2.5 border-t border-gray-100 pt-3 pr-0.5">
+                                        <p className="text-xs font-black text-gray-600">
+                                            {t.commentSectionTitle} ({comments.length})
+                                        </p>
+                                        {comments.length === 0 ? (
+                                            <div className="py-8 text-center bg-gray-50 rounded-2xl text-xs font-bold text-gray-400">
+                                                {t.commentEmpty}
+                                            </div>
+                                        ) : (
+                                            comments.map(c => {
+                                                const timeStr = c.createdAt
+                                                    ? new Date(c.createdAt).toLocaleString('zh-HK', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                                                    : '';
+                                                return (
+                                                    <div key={c.id} className="bg-gray-50/90 border border-gray-100 rounded-2xl p-3 space-y-1">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                                <span className="text-xs font-black text-gray-800 truncate">{c.author || t.defaultAuthor}</span>
+                                                                {c.vote === 'up' && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">👍</span>}
+                                                                {c.vote === 'down' && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-600">👎</span>}
+                                                                <span className="text-[10px] font-bold text-gray-400">{timeStr}</span>
+                                                            </div>
+                                                            <button
+                                                                onClick={() => requestAdminDelete(
+                                                                    t.adminPwdTitle,
+                                                                    t.confirmDeleteComment,
+                                                                    () => handleDeleteComment(activeReviewItem, c.id)
+                                                                )}
+                                                                className="text-gray-300 hover:text-red-500 p-0.5 shrink-0"
+                                                                aria-label="Delete comment"
+                                                            >
+                                                                <Icon name="x" className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                        <p className="text-xs font-medium text-gray-700 leading-relaxed whitespace-pre-wrap break-words">
+                                                            {c.text}
+                                                        </p>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+
+                                    {/* 留言輸入區 */}
+                                    <div className="space-y-2 border-t border-gray-100 pt-3 shrink-0">
+                                        <input
+                                            type="text"
+                                            value={commentAuthor}
+                                            onChange={(e) => setCommentAuthor(e.target.value)}
+                                            placeholder={t.commentAuthorPh}
+                                            className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-theme-500"
+                                        />
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="text"
+                                                value={commentInput}
+                                                onChange={(e) => setCommentInput(e.target.value)}
+                                                onKeyDown={(e) => e.key === 'Enter' && handleAddComment(activeReviewItem)}
+                                                placeholder={t.commentInputPh}
+                                                className="flex-1 px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-bold outline-none focus:border-theme-500"
+                                            />
+                                            <button
+                                                disabled={reviewSubmitting || !commentInput.trim()}
+                                                onClick={() => handleAddComment(activeReviewItem)}
+                                                className="px-4 bg-theme-600 text-white rounded-2xl text-xs font-black active:scale-95 transition disabled:opacity-50 shrink-0"
+                                            >
+                                                {t.commentSendBtn}
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
 
                     {/* 圖片放大預覽 */}
                     {previewImage && (
