@@ -854,7 +854,17 @@
             const [showUserMgmt, setShowUserMgmt] = useState(false);
             const [allUsers, setAllUsers] = useState([]);
             const [usersLoading, setUsersLoading] = useState(false);
+            const [authInviteCode, setAuthInviteCode] = useState(() => {
+                try {
+                    return (new URLSearchParams(window.location.search).get('ref') || '').trim().toUpperCase();
+                } catch {
+                    return '';
+                }
+            });
             const [userSearchQuery, setUserSearchQuery] = useState('');
+            const [userRoleFilter, setUserRoleFilter] = useState('all');
+            const [selectedUserIds, setSelectedUserIds] = useState([]);
+            const [batchOperating, setBatchOperating] = useState(false);
             const [resetPwdTargetId, setResetPwdTargetId] = useState(null);
             const [resetPwdInput, setResetPwdInput] = useState('');
             const [newCatName, setNewCatName] = useState('');
@@ -865,6 +875,51 @@
             const [adminPwdError, setAdminPwdError] = useState(false);
 
             const t = I18N[lang] || I18N['zh-Hant'];
+
+            const VIP_LEVELS = [
+                { key: 'vip', label: 'VIP', icon: '💎', minUploads: 0, minInvites: 0, cls: 'bg-sky-100 text-sky-700 border border-sky-200' },
+                { key: 'gold', label: '黃金VIP', icon: '🥇', minUploads: 5, minInvites: 2, cls: 'bg-gradient-to-r from-amber-400 to-yellow-500 text-white shadow-xs' },
+                { key: 'platinum', label: '白金VIP', icon: '🥈', minUploads: 15, minInvites: 5, cls: 'bg-gradient-to-r from-slate-200 via-gray-100 to-slate-300 text-slate-800 border border-slate-300 shadow-xs' },
+                { key: 'black_gold', label: '黑金VIP', icon: '👑', minUploads: 30, minInvites: 10, cls: 'bg-gradient-to-r from-zinc-900 to-neutral-800 text-amber-300 border border-amber-400/60 shadow-xs' },
+                { key: 'black_diamond', label: '黑鑽VIP', icon: '💠', minUploads: 60, minInvites: 20, cls: 'bg-gradient-to-r from-gray-950 via-purple-950 to-indigo-950 text-fuchsia-200 border border-purple-400/70 shadow-sm' }
+            ];
+
+            const getVipInfo = (u) => {
+                const uploads = Number(u?.uploadCount) || 0;
+                const invites = Number(u?.inviteCount) || 0;
+                let key = u?.vipLevel || '';
+                if (!key) {
+                    key = 'vip';
+                    for (const lv of VIP_LEVELS) {
+                        if (uploads >= lv.minUploads || invites >= lv.minInvites) key = lv.key;
+                    }
+                }
+                const idx = Math.max(0, VIP_LEVELS.findIndex(v => v.key === key));
+                const current = VIP_LEVELS[idx] || VIP_LEVELS[0];
+                const next = VIP_LEVELS[idx + 1] || null;
+                return { ...current, uploads, invites, next, isManual: Boolean(u?.manualVipLevel) };
+            };
+
+            const handleCopyInviteLink = async () => {
+                const code = currentUser?.inviteCode;
+                if (!code) { showToast('請先重新整理以取得邀請碼'); return; }
+                const baseUrl = /^https?:$/i.test(window.location.protocol)
+                    ? `${window.location.origin}${window.location.pathname}`
+                    : 'https://mihou-app.netlify.app/';
+                const url = `${baseUrl}?ref=${code}`;
+                try {
+                    await navigator.clipboard.writeText(url);
+                    showToast(`🔗 已複製邀請連結（邀請碼：${code}）`);
+                } catch {
+                    window.prompt('請複製以下專屬邀請連結分享給好友：', url);
+                }
+            };
+
+            useEffect(() => {
+                if (authInviteCode && !currentUser) {
+                    setAuthMode('register');
+                }
+            }, []);
 
             const showToast = useCallback((msg) => {
                 setToast(msg);
@@ -1484,7 +1539,21 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 };
                 await saveItemToDb(newObj);
                 setShowAddItem(false);
-                showToast('✅ 商品已儲存並同步！');
+                let upgradedMsg = '';
+                try {
+                    const upRes = await callBackendApi('recordUpload', {});
+                    if (upRes?.user) {
+                        setCurrentUser(upRes.user);
+                        safeStorage.setJson('mihou_current_user', upRes.user);
+                        if (upRes.upgraded) {
+                            const nv = getVipInfo(upRes.user);
+                            upgradedMsg = `🎉 恭喜自動升級為 ${nv.icon} ${nv.label}！`;
+                        }
+                    }
+                } catch (e) {
+                    console.error('recordUpload error:', e);
+                }
+                showToast(upgradedMsg || '✅ 商品已儲存並同步！');
             };
 
             const handleMergeDuplicate = async () => {
@@ -1623,20 +1692,22 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             const handleAddComment = async (item) => {
                 const text = commentInput.trim();
                 if (!item || !text) return;
-                const authorName = commentAuthor.trim() || t.defaultAuthor;
-                if (commentAuthor.trim()) safeStorage.set('mihou_comment_author', commentAuthor.trim());
+                const authorName = (currentUser?.username || '').trim() || commentAuthor.trim() || t.defaultAuthor;
+                if (authorName) safeStorage.set('mihou_comment_author', authorName);
 
                 const myVote = (item.votes || {})[deviceId] || null;
+                const myRole = getUserRole(currentUser);
                 const newComment = {
                     id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                     author: authorName,
                     text,
                     vote: myVote,
                     deviceId,
-                       userId: currentUser?.id || '',
-                       isFounder: isFounderAccount(currentUser),
-                       userRole: getUserRole(currentUser),
-                       createdAt: Date.now()
+                    userId: currentUser?.id || '',
+                    isFounder: isFounderAccount(currentUser),
+                    userRole: myRole,
+                    vipLevel: myRole === 'user' ? getVipInfo(currentUser).key : '',
+                    createdAt: Date.now()
                 };
 
                 // 立即顯示在留言區
@@ -1873,7 +1944,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                         phone: digits,
                         username: name,
                         avatar: authAvatar || '🐱',
-                        passwordHash: hashPassword(authPwd)
+                        passwordHash: hashPassword(authPwd),
+                        inviteCode: authInviteCode.trim().toUpperCase()
                     });
                     setAuthMode('login');
                     setAuthPwd('');
@@ -1929,6 +2001,14 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 setAuthPwd('');
                 setAuthError('');
                 setAuthNotice('');
+            };
+
+            const [showVipCenter, setShowVipCenter] = useState(false);
+            const [vipCenterTab, setVipCenterTab] = useState('vip');
+            const openVipCenter = () => {
+                const curKey = getVipInfo(currentUser).key;
+                setVipCenterTab(curKey || 'vip');
+                setShowVipCenter(true);
             };
 
             const [showChangePwd, setShowChangePwd] = useState(false);
@@ -2040,6 +2120,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             useEffect(() => {
                 if (showUserMgmt && canManageUsers(currentUser)) {
                     setUserSearchQuery('');
+                    setUserRoleFilter('all');
+                    setSelectedUserIds([]);
                     setResetPwdTargetId(null);
                     setResetPwdInput('');
                     fetchAllUsers();
@@ -2083,6 +2165,92 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 await callBackendApi('deleteUser', { targetUserId: targetUser.id, adminPasscode });
                 setAllUsers(prev => prev.filter(u => u.id !== targetUser.id));
                 showToast(`🗑️ 已刪除用戶「${targetUser.username}」`);
+            };
+
+            const handleBatchSetAdminRole = async (targetUsers, makeAdmin) => {
+                if (!isFounderAccount(currentUser) || batchOperating) return;
+                const toChange = targetUsers.filter(u => !isFounderAccount(u) && (makeAdmin ? u.role !== 'admin' : u.role === 'admin'));
+                if (toChange.length === 0) {
+                    showToast(makeAdmin ? '所選用戶皆已是管理員' : '所選用戶中沒有可取消的管理員');
+                    return;
+                }
+                setBatchOperating(true);
+                let okCount = 0;
+                try {
+                    const updatedMap = {};
+                    for (const u of toChange) {
+                        const res = await callBackendApi('toggleAdmin', { targetUserId: u.id });
+                        if (res?.user) {
+                            updatedMap[u.id] = res.user;
+                            okCount++;
+                        }
+                    }
+                    if (okCount > 0) {
+                        setAllUsers(prev => prev.map(u => (updatedMap[u.id] ? updatedMap[u.id] : u)));
+                        showToast(makeAdmin ? `🛡️ 已將 ${okCount} 位用戶設為管理員` : `👤 已取消 ${okCount} 位用戶的管理員權限`);
+                        setSelectedUserIds([]);
+                    }
+                } catch (err) {
+                    showToast(`批量操作中斷（已完成 ${okCount} 位）：${err.message}`);
+                } finally {
+                    setBatchOperating(false);
+                }
+            };
+
+            const handleSetUsersVipLevel = async (targetUsers, vipLevel) => {
+                if (!isFounderAccount(currentUser) || batchOperating || !targetUsers.length) return;
+                setBatchOperating(true);
+                let okCount = 0;
+                try {
+                    const updatedMap = {};
+                    for (const u of targetUsers) {
+                        const res = await callBackendApi('setVipLevel', { targetUserId: u.id, vipLevel });
+                        if (res?.user) {
+                            updatedMap[u.id] = res.user;
+                            okCount++;
+                        }
+                    }
+                    if (okCount > 0) {
+                        setAllUsers(prev => prev.map(u => (updatedMap[u.id] ? updatedMap[u.id] : u)));
+                        const label = vipLevel ? (VIP_LEVELS.find(v => v.key === vipLevel)?.label || vipLevel) : '自動計算';
+                        showToast(okCount === 1
+                            ? `💎 已將「${targetUsers[0].username}」等級設為 ${label}`
+                            : `💎 已將 ${okCount} 位用戶等級設為 ${label}`);
+                    }
+                } catch (err) {
+                    showToast(`調整 VIP 等級失敗：${err.message}`);
+                } finally {
+                    setBatchOperating(false);
+                }
+            };
+
+            const handleBatchDeleteUsers = async (targetUsers, adminPasscode) => {
+                if (!canManageUsers(currentUser) || batchOperating) return;
+                const toDelete = targetUsers.filter(u => !isFounderAccount(u) && u.id !== currentUser?.id);
+                if (toDelete.length === 0) return;
+                setBatchOperating(true);
+                const deletedIds = new Set();
+                try {
+                    for (const u of toDelete) {
+                        await callBackendApi('deleteUser', { targetUserId: u.id, adminPasscode });
+                        deletedIds.add(u.id);
+                    }
+                    if (deletedIds.size > 0) {
+                        setAllUsers(prev => prev.filter(u => !deletedIds.has(u.id)));
+                        setSelectedUserIds(prev => prev.filter(id => !deletedIds.has(id)));
+                        setResetPwdTargetId(null);
+                        setResetPwdInput('');
+                        showToast(deletedIds.size === 1 ? `🗑️ 已刪除用戶「${toDelete[0].username}」` : `🗑️ 已批量刪除 ${deletedIds.size} 位用戶帳號`);
+                    }
+                } catch (err) {
+                    if (deletedIds.size > 0) {
+                        setAllUsers(prev => prev.filter(u => !deletedIds.has(u.id)));
+                        setSelectedUserIds(prev => prev.filter(id => !deletedIds.has(id)));
+                    }
+                    showToast(`刪除中斷（已刪除 ${deletedIds.size} 位）：${err.message}`);
+                } finally {
+                    setBatchOperating(false);
+                }
             };
 
             const requestAdminDelete = (title, message, onConfirm) => {
@@ -2258,6 +2426,17 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                     }}
                                     placeholder={t.authPwdConfirmPh}
                                     className="w-full p-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-sm font-bold outline-none transition"
+                                />
+                            )}
+
+                            {/* 註冊專用：邀請碼（選填） */}
+                            {authMode === 'register' && (
+                                <input
+                                    type="text"
+                                    value={authInviteCode}
+                                    onChange={(e) => setAuthInviteCode(e.target.value.toUpperCase())}
+                                    placeholder="邀請碼（選填，點好友連結會自動填入）"
+                                    className="w-full p-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-sm font-bold outline-none transition uppercase"
                                 />
                             )}
 
@@ -3746,10 +3925,15 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                                 </span>
                                                             );
                                                         }
+                                                        const vip = getVipInfo(currentUser);
                                                         return (
-                                                            <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gray-200 text-gray-600 shrink-0">
-                                                                👤 {t.userBadge}
-                                                            </span>
+                                                            <button
+                                                                type="button"
+                                                                onClick={openVipCenter}
+                                                                className={`inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 active:scale-95 transition cursor-pointer ${vip.cls}`}
+                                                            >
+                                                                {vip.icon} {vip.label} ▸
+                                                            </button>
                                                         );
                                                     })()}
                                                 </div>
@@ -3759,6 +3943,80 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
 
                                         
                                     
+{(() => {
+                                            const vip = getVipInfo(currentUser);
+                                            const isStaff = getUserRole(currentUser) !== 'user';
+                                            if (isStaff) {
+                                                return (
+                                                    <div className="w-full mt-2.5 p-2.5 rounded-2xl bg-gray-50/80 border border-gray-100 flex items-center justify-between gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={openVipCenter}
+                                                            className="text-left text-[11px] font-bold text-gray-600 hover:text-theme-700 transition"
+                                                        >
+                                                            📦 上傳 {vip.uploads} 件 · 🤝 邀請 {vip.invites} 人 <span className="text-theme-600 font-black ml-1">等級規則 ▸</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleCopyInviteLink}
+                                                            className="px-2.5 py-1 rounded-xl bg-theme-600 hover:bg-theme-700 text-white text-[11px] font-black shrink-0 active:scale-95 transition"
+                                                        >
+                                                            🔗 邀請好友
+                                                        </button>
+                                                    </div>
+                                                );
+                                            }
+                                            const needUp = vip.next ? Math.max(0, vip.next.minUploads - vip.uploads) : 0;
+                                            const needInv = vip.next ? Math.max(0, vip.next.minInvites - vip.invites) : 0;
+                                            return (
+                                                <div className="w-full mt-2.5 p-2.5 rounded-2xl bg-gradient-to-r from-theme-50/80 to-amber-50/70 border border-theme-100 space-y-2">
+                                                    <div
+                                                        onClick={openVipCenter}
+                                                        className="flex items-center justify-between gap-2 flex-wrap cursor-pointer group"
+                                                    >
+                                                        <span className={`inline-flex items-center gap-1 text-[11px] font-black px-2.5 py-0.5 rounded-full ${vip.cls}`}>
+                                                            {vip.icon} {vip.label}
+                                                        </span>
+                                                        <span className="text-[11px] font-black text-theme-600 group-hover:underline">
+                                                            查看等級進度 ▸
+                                                        </span>
+                                                    </div>
+                                                    {vip.next && (() => {
+                                                        const upPct = vip.next.minUploads > 0 ? Math.min(100, Math.round((vip.uploads / vip.next.minUploads) * 100)) : 100;
+                                                        const invPct = vip.next.minInvites > 0 ? Math.min(100, Math.round((vip.invites / vip.next.minInvites) * 100)) : 100;
+                                                        const bestPct = Math.max(upPct, invPct);
+                                                        return (
+                                                            <div onClick={openVipCenter} className="cursor-pointer space-y-1">
+                                                                <div className="w-full h-1.5 bg-white/80 rounded-full overflow-hidden border border-theme-100">
+                                                                    <div
+                                                                        className="h-full bg-gradient-to-r from-theme-500 to-amber-400 rounded-full transition-all duration-300"
+                                                                        style={{ width: `${bestPct}%` }}
+                                                                    />
+                                                                </div>
+                                                                <div className="flex items-center justify-between text-[10px] font-bold text-gray-500">
+                                                                    <span>📦 上傳 {vip.uploads}/{vip.next.minUploads} · 🤝 邀請 {vip.invites}/{vip.next.minInvites}</span>
+                                                                    <span className="text-amber-600 font-black">➔ {vip.next.icon} {vip.next.label}</span>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })()}
+                                                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                                                        <p className="text-[11px] font-bold text-gray-500">
+                                                            {vip.next
+                                                                ? `再上傳 ${needUp} 件或邀請 ${needInv} 人升級`
+                                                                : '🎉 已達成最高等級黑鑽VIP！'}
+                                                        </p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleCopyInviteLink}
+                                                            className="px-2.5 py-1 rounded-xl bg-theme-600 hover:bg-theme-700 text-white text-[11px] font-black shrink-0 active:scale-95 transition"
+                                                        >
+                                                            🔗 邀請好友
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
 <div className="w-full flex items-center gap-2 pt-2.5 mt-2 border-t border-gray-100">
 <button
                                                     type="button"
@@ -4126,6 +4384,205 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     {/* ========================================== */}
                     {/* 彈窗 7：管理員密碼驗證（刪除商品/超市/分類） */}
                     {/* ========================================== */}
+                                        {showVipCenter && currentUser && (() => {
+                    const myVip = getVipInfo(currentUser);
+                    const isStaff = getUserRole(currentUser) !== 'user';
+                    const myIdx = VIP_LEVELS.findIndex(v => v.key === myVip.key);
+                    const activeTier = VIP_LEVELS.find(v => v.key === vipCenterTab) || VIP_LEVELS[0];
+                    const activeIdx = VIP_LEVELS.findIndex(v => v.key === activeTier.key);
+
+                    const CARD_THEMES = {
+                        vip: 'from-sky-400 via-sky-500 to-blue-600 text-white',
+                        gold: 'from-amber-400 via-yellow-500 to-orange-500 text-white',
+                        platinum: 'from-slate-500 via-slate-600 to-indigo-700 text-white',
+                        black_gold: 'from-zinc-900 via-neutral-800 to-amber-900 text-amber-200',
+                        black_diamond: 'from-gray-950 via-purple-950 to-indigo-950 text-fuchsia-200'
+                    };
+                    const BAR_FILL = {
+                        vip: 'bg-white',
+                        gold: 'bg-white',
+                        platinum: 'bg-sky-200',
+                        black_gold: 'bg-amber-400',
+                        black_diamond: 'bg-fuchsia-400'
+                    };
+
+                    const isUnlocked = !isStaff && (activeIdx <= myIdx || myVip.uploads >= activeTier.minUploads || myVip.invites >= activeTier.minInvites);
+                    const isCurrent = !isStaff && activeTier.key === myVip.key;
+                    const upPct = activeTier.minUploads > 0 ? Math.min(100, Math.round((myVip.uploads / activeTier.minUploads) * 100)) : 100;
+                    const invPct = activeTier.minInvites > 0 ? Math.min(100, Math.round((myVip.invites / activeTier.minInvites) * 100)) : 100;
+                    const remainUp = Math.max(0, activeTier.minUploads - myVip.uploads);
+                    const remainInv = Math.max(0, activeTier.minInvites - myVip.invites);
+
+                    return (
+                        <div
+                            className="fixed inset-0 z-[999] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+                            onClick={() => setShowVipCenter(false)}
+                        >
+                            <div
+                                className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-4 overflow-y-auto"
+                                onClick={(e) => e.stopPropagation()}
+                            >
+                                {/* 頂部標題 */}
+                                <div className="flex items-center justify-between">
+                                    <div>
+                                        <h3 className="text-lg font-black text-gray-800">💎 VIP 會員中心</h3>
+                                        <p className="text-[11px] font-bold text-gray-400">上傳商品或邀請好友，二選一達標即自動升級</p>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowVipCenter(false)}
+                                        className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center font-bold"
+                                    >
+                                        ✕
+                                    </button>
+                                </div>
+
+                                {/* 仿美團頂部 5 級橫向切換列 */}
+                                <div className="flex items-center justify-between gap-1 border-b border-gray-100 pb-2 overflow-x-auto no-scrollbar">
+                                    {VIP_LEVELS.map((lv) => {
+                                        const active = lv.key === activeTier.key;
+                                        const mine = !isStaff && lv.key === myVip.key;
+                                        return (
+                                            <button
+                                                key={lv.key}
+                                                type="button"
+                                                onClick={() => setVipCenterTab(lv.key)}
+                                                className={`relative px-2.5 py-1.5 text-xs transition shrink-0 ${
+                                                    active ? 'font-black text-gray-900' : 'font-bold text-gray-400 hover:text-gray-600'
+                                                }`}
+                                            >
+                                                <span>{lv.label}</span>
+                                                {mine && (
+                                                    <span className="ml-1 text-[9px] px-1 py-0.2 bg-theme-100 text-theme-700 rounded font-black">當前</span>
+                                                )}
+                                                {active && (
+                                                    <span className="absolute left-1/2 -translate-x-1/2 bottom-0 w-6 h-0.5 rounded-full bg-gray-900" />
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                {/* 動態漸層等級主卡片 */}
+                                <div className={`rounded-3xl p-5 bg-gradient-to-br shadow-lg space-y-4 ${CARD_THEMES[activeTier.key] || CARD_THEMES.vip}`}>
+                                    <div className="flex items-start justify-between gap-2">
+                                        <div>
+                                            <div className="flex items-center gap-2">
+                                                <span className="text-2xl">{activeTier.icon}</span>
+                                                <span className="text-xl font-black tracking-tight">{activeTier.label}</span>
+                                            </div>
+                                            <p className="text-xs opacity-85 font-bold mt-1">
+                                                {activeTier.minUploads === 0
+                                                    ? '新用戶註冊即享默認等級'
+                                                    : `上傳滿 ${activeTier.minUploads} 件 或 邀請滿 ${activeTier.minInvites} 人可升級`}
+                                            </p>
+                                        </div>
+                                        <span className="px-2.5 py-1 rounded-full text-[11px] font-black bg-white/20 backdrop-blur-xs shrink-0">
+                                            {isStaff ? '管理員預覽' : isCurrent ? '★ 當前等級' : isUnlocked ? '✓ 已達成' : '🔒 未解鎖'}
+                                        </span>
+                                    </div>
+
+                                    {/* 雙軌視覺進度條 */}
+                                    {activeTier.minUploads > 0 ? (
+                                        <div className="space-y-3 bg-black/15 rounded-2xl p-3.5">
+                                            <div className="space-y-1">
+                                                <div className="flex items-center justify-between text-[11px] font-bold">
+                                                    <span>📦 上傳商品進度</span>
+                                                    <span>
+                                                        {myVip.uploads} / {activeTier.minUploads} 件
+                                                        {remainUp === 0 ? ' (已達標)' : ` (還差 ${remainUp} 件)`}
+                                                    </span>
+                                                </div>
+                                                <div className="w-full h-2 rounded-full bg-white/25 overflow-hidden">
+                                                    <div
+                                                        className={`h-full rounded-full transition-all duration-300 ${BAR_FILL[activeTier.key] || 'bg-white'}`}
+                                                        style={{ width: `${upPct}%` }}
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div className="text-center text-[10px] font-black opacity-75">── 或（二選一達標即可升級）──</div>
+
+                                            <div className="space-y-1">
+                                                <div className="flex items-center justify-between text-[11px] font-bold">
+                                                    <span>🤝 邀請好友進度</span>
+                                                    <span>
+                                                        {myVip.invites} / {activeTier.minInvites} 人
+                                                        {remainInv === 0 ? ' (已達標)' : ` (還差 ${remainInv} 人)`}
+                                                    </span>
+                                                </div>
+                                                <div className="w-full h-2 rounded-full bg-white/25 overflow-hidden">
+                                                    <div
+                                                        className={`h-full rounded-full transition-all duration-300 ${BAR_FILL[activeTier.key] || 'bg-white'}`}
+                                                        style={{ width: `${invPct}%` }}
+                                                    />
+                                                </div>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="bg-black/15 rounded-2xl p-3.5 text-xs font-bold opacity-95">
+                                            ✨ 目前累積：📦 已上傳 {myVip.uploads} 件商品 · 🤝 已邀請 {myVip.invites} 位好友
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* 快速升級行動按鈕 */}
+                                <div className="grid grid-cols-2 gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowVipCenter(false);
+                                            setShowSettings(false);
+                                            setShowAddItem(true);
+                                        }}
+                                        className="py-2.5 px-3 rounded-2xl bg-theme-600 hover:bg-theme-700 text-white text-xs font-black active:scale-95 transition flex items-center justify-center gap-1.5"
+                                    >
+                                        ➕ 去上傳商品
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleCopyInviteLink}
+                                        className="py-2.5 px-3 rounded-2xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-black active:scale-95 transition flex items-center justify-center gap-1.5"
+                                    >
+                                        🔗 複製邀請連結
+                                    </button>
+                                </div>
+
+                                {/* 全部 5 級門檻一覽表 */}
+                                <div className="space-y-1.5 pt-1">
+                                    <p className="text-xs font-black text-gray-700">全部等級升級門檻</p>
+                                    <div className="space-y-1.5">
+                                        {VIP_LEVELS.map((lv, idx) => {
+                                            const reached = !isStaff && (idx <= myIdx || myVip.uploads >= lv.minUploads || myVip.invites >= lv.minInvites);
+                                            return (
+                                                <div
+                                                    key={lv.key}
+                                                    onClick={() => setVipCenterTab(lv.key)}
+                                                    className={`px-3 py-2 rounded-xl border flex items-center justify-between text-xs cursor-pointer transition ${
+                                                        lv.key === activeTier.key
+                                                            ? 'bg-theme-50/70 border-theme-400'
+                                                            : 'bg-gray-50/70 border-gray-100 hover:border-gray-200'
+                                                    }`}
+                                                >
+                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${lv.cls}`}>
+                                                        {lv.icon} {lv.label}
+                                                    </span>
+                                                    <span className="text-[11px] font-bold text-gray-600">
+                                                        {lv.minUploads === 0 ? '註冊默認' : `上傳 ${lv.minUploads} 件 或 邀請 ${lv.minInvites} 人`}
+                                                    </span>
+                                                    <span className={`text-[10px] font-black ${reached ? 'text-emerald-600' : 'text-gray-400'}`}>
+                                                        {isStaff ? '▸' : reached ? '✓ 已達成' : '未解鎖'}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+
                                         {showChangePwd && (
                         <div
                             className="fixed inset-0 z-[999] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
@@ -4319,18 +4776,29 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                 return (
                                                     <div key={c.id} className="bg-gray-50/90 border border-gray-100 rounded-2xl p-3 space-y-1">
                                                         <div className="flex items-center justify-between gap-2">
-                                                            <div className="flex items-center gap-1.5 min-w-0">
-                                                                <span className="text-xs font-black text-gray-800 truncate">{c.author || t.defaultAuthor}</span>
-                                                                   {(c.isFounder || c.userId === FOUNDER_USER_ID) && (
-                                                                       <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-white shadow-2xs shrink-0">
-                                                                           👑 {t.founderBadge}
-                                                                       </span>
-                                                                   )}
-                                                                   {!(c.isFounder || c.userId === FOUNDER_USER_ID) && c.userRole === 'admin' && (
-                                                                       <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-indigo-500 text-white shadow-2xs shrink-0">
-                                                                           🛡️ {t.adminBadge}
-                                                                       </span>
-                                                                   )}
+                                                            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                                            <span className="text-xs font-black text-gray-800 truncate max-w-[120px]">
+                                                                {(c.userId && c.userId === currentUser?.id ? currentUser.username : c.author) || t.defaultAuthor}
+                                                            </span>
+                                                            {(c.isFounder || c.userId === FOUNDER_USER_ID) ? (
+                                                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-white shadow-2xs shrink-0">
+                                                                    👑 {t.founderBadge}
+                                                                </span>
+                                                            ) : c.userRole === 'admin' ? (
+                                                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-indigo-500 text-white shadow-2xs shrink-0">
+                                                                    🛡️ {t.adminBadge}
+                                                                </span>
+                                                            ) : (() => {
+                                                                const lvKey = (c.userId && c.userId === currentUser?.id)
+                                                                    ? getVipInfo(currentUser).key
+                                                                    : (c.vipLevel || 'vip');
+                                                                const vipTier = VIP_LEVELS.find(v => v.key === lvKey) || VIP_LEVELS[0];
+                                                                return (
+                                                                    <span className={`inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full shrink-0 ${vipTier.cls}`}>
+                                                                        {vipTier.icon} {vipTier.label}
+                                                                    </span>
+                                                                );
+                                                            })()}
                                                                 {c.vote === 'up' && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">👍</span>}
                                                                 {c.vote === 'down' && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-600">👎</span>}
                                                                 <span className="text-[10px] font-bold text-gray-400">{timeStr}</span>
@@ -4358,13 +4826,22 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
 
                                     {/* 留言輸入區 */}
                                     <div className="space-y-2 border-t border-gray-100 pt-3 shrink-0">
-                                        <input
-                                            type="text"
-                                            value={commentAuthor}
-                                            onChange={(e) => setCommentAuthor(e.target.value)}
-                                            placeholder={t.commentAuthorPh}
-                                            className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold outline-none focus:border-theme-500"
-                                        />
+                                        <div className="flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 border border-gray-100 rounded-xl text-[11px] font-bold text-gray-500">
+                                        <span>以</span>
+                                        <span className="font-black text-gray-800 truncate">{currentUser?.username || t.defaultAuthor}</span>
+                                        {(() => {
+                                            const r = getUserRole(currentUser);
+                                            if (r === 'founder') {
+                                                return <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-gradient-to-r from-amber-400 to-yellow-500 text-white shrink-0">👑 {t.founderBadge}</span>;
+                                            }
+                                            if (r === 'admin') {
+                                                return <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-500 text-white shrink-0">🛡️ {t.adminBadge}</span>;
+                                            }
+                                            const myVip = getVipInfo(currentUser);
+                                            return <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black shrink-0 ${myVip.cls}`}>{myVip.icon} {myVip.label}</span>;
+                                        })()}
+                                        <span>身分留言</span>
+                                    </div>
                                         <div className="flex gap-2">
                                             <input
                                                 type="text"
@@ -4460,18 +4937,62 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     {/* 彈窗 10：用戶管理（創始人／管理員專屬） */}
                     {/* ========================================== */}
                     {showUserMgmt && canManageUsers(currentUser) && (() => {
+                        const amFounder = isFounderAccount(currentUser);
+                        const canSelectUser = (u) => {
+                            const isTargetFounder = isFounderAccount(u);
+                            const isTargetAdmin = !isTargetFounder && u.role === 'admin';
+                            return !isTargetFounder && u.id !== currentUser?.id && (amFounder || !isTargetAdmin);
+                        };
+
+                        const adminCount = allUsers.filter(u => isFounderAccount(u) || u.role === 'admin').length;
+                        const normalCount = allUsers.filter(u => !isFounderAccount(u) && u.role !== 'admin').length;
+
                         const q = userSearchQuery.trim().toLowerCase();
                         const visibleUsers = allUsers.filter(u => {
+                            const isF = isFounderAccount(u);
+                            const isA = !isF && u.role === 'admin';
+                            if (userRoleFilter === 'admin' && !(isF || isA)) return false;
+                            if (userRoleFilter === 'user' && (isF || isA)) return false;
                             if (!q) return true;
                             return (u.username || '').toLowerCase().includes(q)
                                 || (u.fullPhone || '').toLowerCase().includes(q)
                                 || (u.phone || '').includes(q);
                         });
-                        const amFounder = isFounderAccount(currentUser);
+
+                        const selectableVisible = visibleUsers.filter(canSelectUser);
+                        const allVisibleSelected = selectableVisible.length > 0
+                            && selectableVisible.every(u => selectedUserIds.includes(u.id));
+
+                        const selectedUsers = allUsers.filter(u => selectedUserIds.includes(u.id) && canSelectUser(u));
+                        const singleTarget = selectedUsers.length === 1 ? selectedUsers[0] : null;
+                        const hasNonAdminSelected = selectedUsers.some(u => u.role !== 'admin');
+                        const hasAdminSelected = selectedUsers.some(u => u.role === 'admin');
+
+                        const toggleSelectUser = (uid) => {
+                            setSelectedUserIds(prev => {
+                                const next = prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid];
+                                if (next.length !== 1) {
+                                    setResetPwdTargetId(null);
+                                    setResetPwdInput('');
+                                }
+                                return next;
+                            });
+                        };
+
+                        const toggleSelectAllVisible = () => {
+                            if (allVisibleSelected) {
+                                const visibleSet = new Set(selectableVisible.map(u => u.id));
+                                setSelectedUserIds(prev => prev.filter(id => !visibleSet.has(id)));
+                            } else {
+                                setSelectedUserIds(prev => Array.from(new Set([...prev, ...selectableVisible.map(u => u.id)])));
+                            }
+                            setResetPwdTargetId(null);
+                            setResetPwdInput('');
+                        };
 
                         return (
                             <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-[120] flex items-end sm:items-center justify-center p-3">
-                                <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-3.5">
+                                <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-3">
                                     <div className="flex justify-between items-start gap-2 shrink-0">
                                         <div>
                                             <h3 className="text-lg font-black text-gray-800">👥 {t.userMgmtTitle}</h3>
@@ -4481,8 +5002,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         </div>
                                         <div className="flex items-center gap-1.5">
                                             <button
-                                                onClick={fetchAllUsers}
-                                                disabled={usersLoading}
+                                                onClick={() => { setSelectedUserIds([]); fetchAllUsers(); }}
+                                                disabled={usersLoading || batchOperating}
                                                 className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-black transition disabled:opacity-50"
                                             >
                                                 🔄 {t.refreshBtn}
@@ -4501,124 +5022,279 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                         className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-bold outline-none focus:border-theme-500 shrink-0"
                                     />
 
-                                    <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
-                                        {usersLoading && allUsers.length === 0 ? (
+                                    {/* 身分篩選標籤與全選列 */}
+                                    <div className="flex items-center justify-between gap-2 shrink-0">
+                                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                                            {[
+                                                { key: 'all', label: `全部 (${allUsers.length})` },
+                                                { key: 'admin', label: `管理員 (${adminCount})` },
+                                                { key: 'user', label: `VIP (${normalCount})` }
+                                            ].map(tab => (
+                                                <button
+                                                    key={tab.key}
+                                                    type="button"
+                                                    onClick={() => setUserRoleFilter(tab.key)}
+                                                    className={`px-2.5 py-1 rounded-full text-[11px] font-black transition shrink-0 ${
+                                                        userRoleFilter === tab.key
+                                                            ? 'bg-theme-600 text-white shadow-sm'
+                                                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                                    }`}
+                                                >
+                                                    {tab.label}
+                                                </button>
+                                            ))}
+                                        </div>
+                                        {selectableVisible.length > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={toggleSelectAllVisible}
+                                                className="text-[11px] font-black text-theme-600 hover:text-theme-700 px-2 py-1 rounded-lg hover:bg-theme-50 transition shrink-0"
+                                            >
+                                                {allVisibleSelected ? '取消全選' : '全選'}
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    {/* 用戶列表 */}
+                                    <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5 min-h-[140px]">
+                                        {usersLoading ? (
                                             <div className="py-10 text-center text-xs font-bold text-gray-400">
                                                 {t.userMgmtLoading}
                                             </div>
                                         ) : visibleUsers.length === 0 ? (
-                                            <div className="py-10 text-center bg-gray-50 rounded-2xl text-xs font-bold text-gray-400">
+                                            <div className="py-10 text-center text-xs font-bold text-gray-400">
                                                 {t.userMgmtEmpty}
                                             </div>
                                         ) : (
                                             visibleUsers.map(u => {
-                                                const role = getUserRole(u);
-                                                const isTargetFounder = role === 'founder';
-                                                const isTargetAdmin = role === 'admin';
-                                                const isSelf = u.id === currentUser?.id;
-                                                const canOperateTarget = !isTargetFounder && !isSelf && (amFounder || role === 'user');
-                                                const regDate = u.createdAt
-                                                    ? new Date(u.createdAt).toLocaleDateString('zh-HK', { year: 'numeric', month: '2-digit', day: '2-digit' })
-                                                    : '';
+                                                const isF = isFounderAccount(u);
+                                                const isA = !isF && u.role === 'admin';
+                                                const selectable = canSelectUser(u);
+                                                const isSelected = selectable && selectedUserIds.includes(u.id);
+                                                const hasImgAvatar = typeof u.avatar === 'string' && (u.avatar.startsWith('data:') || u.avatar.startsWith('http'));
 
                                                 return (
-                                                    <div key={u.id} className="bg-gray-50/90 border border-gray-100 rounded-2xl p-3 space-y-2.5">
-                                                        <div className="flex items-center gap-3">
-                                                            <div className="w-11 h-11 rounded-full bg-white border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 text-xl">
-                                                                {String(u.avatar || '').startsWith('data:image') ? (
-                                                                    <img src={u.avatar} className="w-full h-full object-cover" />
-                                                                ) : (
-                                                                    <span>{u.avatar || '🐱'}</span>
-                                                                )}
-                                                            </div>
-                                                            <div className="flex-1 min-w-0 space-y-0.5">
-                                                                <div className="flex items-center gap-1.5 flex-wrap">
-                                                                    <span className="text-sm font-black text-gray-800 truncate">{u.username || '未命名'}</span>
-                                                                    {isTargetFounder ? (
-                                                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-white">
-                                                                            👑 {t.founderBadge}
-                                                                        </span>
-                                                                    ) : isTargetAdmin ? (
-                                                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-500 text-white">
-                                                                            🛡️ {t.adminBadge}
-                                                                        </span>
-                                                                    ) : (
-                                                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gray-200 text-gray-600">
-                                                                            👤 {t.userBadge}
-                                                                        </span>
-                                                                    )}
+                                                    <div
+                                                        key={u.id}
+                                                        onClick={() => selectable && toggleSelectUser(u.id)}
+                                                        className={`p-3 rounded-2xl border transition flex items-center gap-3 ${
+                                                            isSelected
+                                                                ? 'bg-theme-50/60 border-theme-500 ring-1 ring-theme-400 cursor-pointer'
+                                                                : selectable
+                                                                    ? 'bg-gray-50/70 border-gray-100 hover:border-gray-300 cursor-pointer'
+                                                                    : 'bg-gray-50/40 border-gray-100 opacity-85'
+                                                        }`}
+                                                    >
+                                                        {/* 左側勾選框（創始人與自己顯示鎖定） */}
+                                                        <div className="shrink-0">
+                                                            {selectable ? (
+                                                                <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center text-[11px] font-black transition ${
+                                                                    isSelected
+                                                                        ? 'bg-theme-600 border-theme-600 text-white'
+                                                                        : 'bg-white border-gray-300 text-transparent'
+                                                                }`}>
+                                                                    ✓
                                                                 </div>
-                                                                <p className="text-xs font-bold text-theme-700 font-mono">📱 {u.fullPhone || `${u.areaCode || ''} ${u.phone || ''}`}</p>
-                                                                {regDate && (
-                                                                    <p className="text-[10px] font-bold text-gray-400">{t.registeredAt} {regDate}</p>
-                                                                )}
-                                                            </div>
+                                                            ) : (
+                                                                <div className="w-5 h-5 rounded-md bg-gray-100 text-gray-400 flex items-center justify-center text-[10px]" title="受保護帳號">
+                                                                    🔒
+                                                                </div>
+                                                            )}
                                                         </div>
 
-                                                        {canOperateTarget && (
-                                                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-gray-200/70">
-                                                                {amFounder && (
-                                                                    <button
-                                                                        onClick={() => handleToggleAdminRole(u)}
-                                                                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition active:scale-95 ${
-                                                                            isTargetAdmin
-                                                                                ? 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                                                                                : 'bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100'
-                                                                        }`}
-                                                                    >
-                                                                        {isTargetAdmin ? `↩️ ${t.revokeAdmin}` : `🛡️ ${t.grantAdmin}`}
-                                                                    </button>
-                                                                )}
-                                                                <button
-                                                                    onClick={() => {
-                                                                        if (resetPwdTargetId === u.id) {
-                                                                            setResetPwdTargetId(null);
-                                                                            setResetPwdInput('');
-                                                                        } else {
-                                                                            setResetPwdTargetId(u.id);
-                                                                            setResetPwdInput('');
-                                                                        }
-                                                                    }}
-                                                                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition active:scale-95"
-                                                                >
-                                                                    🔑 {t.resetPwdBtn}
-                                                                </button>
-                                                                <button
-                                                                    onClick={() => requestAdminDelete(
-                                                                        t.adminPwdTitle,
-                                                                        `${t.confirmDeleteUser}（${u.username} / ${u.fullPhone}）`,
-                                                                        (adminPwd) => handleDeleteUserAccount(u, adminPwd)
-                                                                    )}
-                                                                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition active:scale-95"
-                                                                >
-                                                                    🗑️ {t.deleteUserBtn}
-                                                                </button>
+                                                        {/* 頭像 */}
+                                                        {hasImgAvatar ? (
+                                                            <img src={u.avatar} alt="" className="w-11 h-11 rounded-full object-cover border border-gray-200 shrink-0" />
+                                                        ) : (
+                                                            <div className="w-11 h-11 rounded-full bg-white border border-gray-200 flex items-center justify-center text-2xl shrink-0">
+                                                                {u.avatar || '🐱'}
                                                             </div>
                                                         )}
 
-                                                        {resetPwdTargetId === u.id && (
-                                                            <div className="flex gap-1.5 pt-1">
-                                                                <input
-                                                                    type="text"
-                                                                    value={resetPwdInput}
-                                                                    onChange={(e) => setResetPwdInput(e.target.value)}
-                                                                    placeholder={t.resetPwdPh}
-                                                                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl text-xs font-bold outline-none"
-                                                                    autoFocus
-                                                                />
-                                                                <button
-                                                                    onClick={() => handleResetUserPassword(u)}
-                                                                    className="px-3 py-1.5 bg-theme-600 text-white rounded-xl text-xs font-black shrink-0"
-                                                                >
-                                                                    {t.confirm}
-                                                                </button>
+                                                        {/* 用戶資訊 */}
+                                                        <div className="min-w-0 flex-1">
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <span className="font-black text-sm text-gray-800 truncate">{u.username || '未命名'}</span>
+                                                                {isF ? (
+                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-400 text-white">
+                                                                        👑 {t.founderBadge}
+                                                                    </span>
+                                                                ) : isA ? (
+                                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-500 text-white">
+                                                                        🛡️ {t.adminBadge}
+                                                                    </span>
+                                                                ) : (() => {
+                                                                    const vip = getVipInfo(u);
+                                                                    return (
+                                                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${vip.cls}`}>
+                                                                            {vip.icon} {vip.label}
+                                                                        </span>
+                                                                    );
+                                                                })()}
                                                             </div>
-                                                        )}
+                                                            <div className="text-xs font-bold text-theme-700 mt-0.5 truncate">
+                                                                📱 {u.fullPhone || u.phone}
+                                                            </div>
+                                                            <div className="text-[11px] font-bold text-gray-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                                                                   <span>📦 上傳 {u.uploadCount || 0} · 🤝 邀請 {u.inviteCount || 0}</span>
+                                                                   {u.createdAt && (
+                                                                       <span>· {t.registeredAt} {new Date(u.createdAt).toLocaleDateString('en-GB')}</span>
+                                                                   )}
+                                                               </div>
+                                                        </div>
                                                     </div>
                                                 );
                                             })
                                         )}
                                     </div>
+
+                                    {/* 底部智能操作列（有勾選時出現） */}
+                                    {selectedUsers.length > 0 && (
+                                        <div className="pt-3 border-t border-gray-100 space-y-2 shrink-0">
+                                            <div className="flex items-center justify-between text-xs">
+                                                <span className="font-black text-theme-700">
+                                                    {singleTarget
+                                                        ? `已選取：${singleTarget.username}`
+                                                        : `已選取 ${selectedUsers.length} 位用戶`}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    disabled={batchOperating}
+                                                    onClick={() => { setSelectedUserIds([]); setResetPwdTargetId(null); setResetPwdInput(''); }}
+                                                    className="text-[11px] font-bold text-gray-400 hover:text-gray-600"
+                                                >
+                                                    取消選取
+                                                </button>
+                                            </div>
+
+                                            {singleTarget ? (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {amFounder && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={batchOperating}
+                                                            onClick={() => handleToggleAdminRole(singleTarget)}
+                                                            className={`flex-1 min-w-[96px] px-2.5 py-2 rounded-xl text-[11px] font-black border transition active:scale-95 disabled:opacity-50 ${
+                                                                singleTarget.role === 'admin'
+                                                                    ? 'bg-gray-100 text-gray-700 border-gray-200 hover:bg-gray-200'
+                                                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                                                            }`}
+                                                        >
+                                                            {singleTarget.role === 'admin' ? `↩️ ${t.revokeAdmin}` : `🛡️ ${t.grantAdmin}`}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        disabled={batchOperating}
+                                                        onClick={() => {
+                                                            if (resetPwdTargetId === singleTarget.id) {
+                                                                setResetPwdTargetId(null);
+                                                                setResetPwdInput('');
+                                                            } else {
+                                                                setResetPwdTargetId(singleTarget.id);
+                                                                setResetPwdInput('');
+                                                            }
+                                                        }}
+                                                        className="flex-1 min-w-[84px] px-2.5 py-2 rounded-xl text-[11px] font-black bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition active:scale-95 disabled:opacity-50"
+                                                    >
+                                                        🔑 {t.resetPwdBtn}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={batchOperating}
+                                                        onClick={() => requestAdminDelete(
+                                                            t.adminPwdTitle,
+                                                            `${t.confirmDeleteUser}（${singleTarget.username} / ${singleTarget.fullPhone}）`,
+                                                            (adminPwd) => handleBatchDeleteUsers([singleTarget], adminPwd)
+                                                        )}
+                                                        className="flex-1 min-w-[84px] px-2.5 py-2 rounded-xl text-[11px] font-black bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition active:scale-95 disabled:opacity-50"
+                                                    >
+                                                        🗑️ {t.deleteUserBtn}
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {amFounder && hasNonAdminSelected && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={batchOperating}
+                                                            onClick={() => handleBatchSetAdminRole(selectedUsers, true)}
+                                                            className="flex-1 min-w-[100px] px-2.5 py-2 rounded-xl text-[11px] font-black bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition active:scale-95 disabled:opacity-50"
+                                                        >
+                                                            {batchOperating ? '處理中...' : '🛡️ 批量設管理員'}
+                                                        </button>
+                                                    )}
+                                                    {amFounder && hasAdminSelected && (
+                                                        <button
+                                                            type="button"
+                                                            disabled={batchOperating}
+                                                            onClick={() => handleBatchSetAdminRole(selectedUsers, false)}
+                                                            className="flex-1 min-w-[100px] px-2.5 py-2 rounded-xl text-[11px] font-black bg-gray-100 text-gray-700 border border-gray-200 hover:bg-gray-200 transition active:scale-95 disabled:opacity-50"
+                                                        >
+                                                            {batchOperating ? '處理中...' : '↩️ 批量取消管理員'}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        disabled={batchOperating}
+                                                        onClick={() => requestAdminDelete(
+                                                            t.adminPwdTitle,
+                                                            `確定要永久刪除這 ${selectedUsers.length} 位用戶的帳號嗎？（${selectedUsers.map(x => x.username).join('、')}）`,
+                                                            (adminPwd) => handleBatchDeleteUsers(selectedUsers, adminPwd)
+                                                        )}
+                                                        className="flex-1 min-w-[100px] px-2.5 py-2 rounded-xl text-[11px] font-black bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition active:scale-95 disabled:opacity-50"
+                                                    >
+                                                        {batchOperating ? '處理中...' : `🗑️ 批量刪除 (${selectedUsers.length})`}
+                                                    </button>
+                                                </div>
+                                            )}
+
+                                               {amFounder && hasNonAdminSelected && (
+                                                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                                                       <span className="text-[11px] font-black text-gray-500 shrink-0">💎 VIP等級:</span>
+                                                       <button
+                                                           type="button"
+                                                           disabled={batchOperating}
+                                                           onClick={() => handleSetUsersVipLevel(selectedUsers.filter(u => u.role !== 'admin'), '')}
+                                                           className="px-2 py-1 rounded-lg text-[10px] font-black bg-gray-100 text-gray-600 hover:bg-gray-200 border border-gray-200 shrink-0 active:scale-95 transition disabled:opacity-50"
+                                                       >
+                                                           自動
+                                                       </button>
+                                                       {VIP_LEVELS.map(lv => (
+                                                           <button
+                                                               key={lv.key}
+                                                               type="button"
+                                                               disabled={batchOperating}
+                                                               onClick={() => handleSetUsersVipLevel(selectedUsers.filter(u => u.role !== 'admin'), lv.key)}
+                                                               className={`px-2 py-1 rounded-lg text-[10px] font-black shrink-0 active:scale-95 transition disabled:opacity-50 ${lv.cls}`}
+                                                           >
+                                                               {lv.icon} {lv.label}
+                                                           </button>
+                                                       ))}
+                                                   </div>
+                                               )}
+
+                                            {singleTarget && resetPwdTargetId === singleTarget.id && (
+                                                <div className="flex gap-1.5 pt-1">
+                                                    <input
+                                                        type="text"
+                                                        value={resetPwdInput}
+                                                        onChange={(e) => setResetPwdInput(e.target.value)}
+                                                        placeholder={t.resetPwdPh}
+                                                        className="flex-1 min-w-0 px-3 py-2 bg-gray-50 border border-amber-300 rounded-xl text-xs font-bold outline-none"
+                                                        autoFocus
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleResetUserPassword(singleTarget)}
+                                                        className="px-3.5 py-2 bg-theme-600 text-white rounded-xl text-xs font-black shrink-0"
+                                                    >
+                                                        {t.confirm}
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         );
