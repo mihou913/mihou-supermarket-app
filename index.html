@@ -9,6 +9,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.6/babel.min.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
     <!-- 設定 Tailwind 主題色彩變數 -->
     <script>
@@ -63,7 +64,37 @@
         const SUPABASE_KEY = 'sb_publishable_7xnR-m9GdEhimbR6RR_Jlw_mcS-eTlr';
         const GEMINI_MODEL = 'gemini-3.5-flash-lite';
         const APP_PASSCODE = '8';
-        const ADMIN_PASSCODE = '63773337';
+        const FOUNDER_USER_ID = 'user_853_63773337';
+        const isFounderAccount = (u) => Boolean(u && (u.id === FOUNDER_USER_ID || (u.areaCode === '+853' && u.phone === '63773337')));
+        const getUserRole = (u) => {
+            if (!u) return 'user';
+            if (isFounderAccount(u)) return 'founder';
+            return u.role === 'admin' ? 'admin' : 'user';
+        };
+        const canManageUsers = (u) => {
+            const r = getUserRole(u);
+            return r === 'founder' || r === 'admin';
+        };
+        const PHONE_AREA_CODES = [
+            { code: '+853', label: '澳門 +853', len: 8 },
+            { code: '+852', label: '香港 +852', len: 8 },
+            { code: '+86',  label: '內地 +86',  len: 11 }
+        ];
+        const AVATAR_PRESETS = ['🐱', '🐼', '🦊', '🐰', '🐻', '🦁'];
+
+        const hashPassword = (raw) => {
+            const str = 'mihou_salt_2026::' + String(raw || '');
+            let h1 = 0xdeadbeef ^ str.length;
+            let h2 = 0x41c6ce57 ^ str.length;
+            for (let i = 0; i < str.length; i++) {
+                const ch = str.charCodeAt(i);
+                h1 = Math.imul(h1 ^ ch, 2654435761);
+                h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+            h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+            return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+        };
 
         const FAV_CAT_ID = '__FAV__';
         const BOOKMARK_CAT_ID = '__BOOKMARK__';
@@ -143,6 +174,43 @@
             }
             const text = await res.text();
             return text ? JSON.parse(text) : null;
+        };
+
+        const callBackendApi = async (action, body = {}) => {
+            const token = safeStorage.get('mihou_auth_token', '');
+            const isHttp = typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol);
+            const endpoints = [];
+            if (isHttp) endpoints.push('/.netlify/functions/api');
+            if (!isHttp || !window.location.hostname.includes('mihou-app.netlify.app')) {
+                endpoints.push('https://mihou-app.netlify.app/.netlify/functions/api');
+            }
+            let lastErr = null;
+            for (const ep of endpoints) {
+                try {
+                    const res = await fetch(ep, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+                        },
+                        body: JSON.stringify({ action, ...body })
+                    });
+                    const text = await res.text();
+                    let data = null;
+                    try { data = JSON.parse(text); } catch {}
+                    if (res.ok && data) return data;
+                    if (data?.error) {
+                        const err = new Error(data.error);
+                        err.status = res.status;
+                        throw err;
+                    }
+                    lastErr = new Error(`HTTP ${res.status}`);
+                } catch (err) {
+                    if (err.status && err.status < 500) throw err;
+                    lastErr = err;
+                }
+            }
+            throw lastErr || new Error('無法連線至後端伺服器');
         };
 
         // ==========================================
@@ -280,7 +348,63 @@
                 commentSendBtn: '發送',
                 commentEmpty: '還沒有人留言，來搶頭香分享心得吧！',
                 defaultAuthor: '省錢喵友',
-                confirmDeleteComment: '確定要刪除這則留言嗎？'
+                confirmDeleteComment: '確定要刪除這則留言嗎？',
+                barcodeLabel: '商品條碼 (選填)',
+                barcodePh: '掃描或輸入條碼數字',
+                scanBarcodeBtn: '掃條碼',
+                scannerTitle: '相機掃描商品條碼',
+                scannerSub: '對準商品條碼即可自動查價或建檔',
+                scannerManualPh: '或手動輸入條碼數字...',
+                scannerPickPhoto: '🖼️ 從相簿選條碼照',
+                scannerSearching: '🔍 正在查詢商品資料庫...',
+                scannerCameraErr: '無法開啟相機（需使用 HTTPS 網址並允許相機權限），你仍可從相簿選照或手動輸入條碼。',
+                authTabLogin: '登入',
+                authTabRegister: '註冊',
+                authLoginSub: '請使用已註冊的手機號碼登入',
+                authRegSub: '首次使用請先註冊帳號，註冊後即可登入',
+                authPhonePh: '請輸入手機號碼',
+                authPwdPh: '請輸入密碼（至少4位）',
+                authPwdConfirmPh: '請再次輸入密碼',
+                authUsernamePh: '請輸入用戶名（例：省錢喵友）',
+                authAvatarPick: '選擇頭像或上傳照片',
+                authUploadAvatar: '上傳照片',
+                authLoginBtn: '登入進入',
+                authRegBtn: '立即註冊',
+                authWorking: '處理中...',
+                authErrPhone: '請輸入正確位數的手機號碼',
+                authErrPwdLen: '密碼長度至少需要 4 位字元',
+                authErrPwdDiff: '兩次輸入的密碼不一致',
+                authErrUsername: '請輸入用戶名',
+                authErrExists: '❌ 此手機號碼已註冊，請直接切換至「登入」',
+                authErrNotFound: '❌ 此手機號碼尚未註冊，請先切換至「註冊」',
+                authErrWrongPwd: '❌ 密碼錯誤，請重新輸入',
+                authRegOk: '✅ 註冊成功！請輸入剛設定的密碼登入',
+                profileTitle: '帳號資料',
+                profileLogout: '登出',
+                profileEditName: '修改用戶名',
+                profileSaved: '✅ 個人資料已更新',
+                appearanceTitle: '外觀',
+                appearanceSub: '語言、字體大小、主題風格',
+                aiKeyMenuTitle: 'AI 金鑰',
+                aiKeyMenuSet: '已設定',
+                aiKeyMenuDefault: '預設通道',
+                founderBadge: '創始人',
+                adminBadge: '管理員',
+                userBadge: '用戶',
+                userMgmtTitle: '用戶管理',
+                userMgmtSub: '查看註冊資料、授權管理員、重設密碼與刪除帳號',
+                userMgmtSearchPh: '搜尋用戶名或電話號碼...',
+                userMgmtTotal: '位已註冊用戶',
+                userMgmtLoading: '正在載入用戶資料...',
+                userMgmtEmpty: '找不到符合條件的用戶',
+                grantAdmin: '設為管理員',
+                revokeAdmin: '取消管理員',
+                resetPwdBtn: '重設密碼',
+                resetPwdPh: '輸入新密碼（至少4位）',
+                deleteUserBtn: '刪除帳號',
+                confirmDeleteUser: '確定要永久刪除這位用戶的帳號嗎？',
+                registeredAt: '註冊於',
+                refreshBtn: '重新整理'
             },
             'zh-Hans': {
                 appTitle: '购物省钱喵🐾',
@@ -413,7 +537,63 @@
                 commentSendBtn: '发送',
                 commentEmpty: '还没有人留言，来抢沙发分享心得吧！',
                 defaultAuthor: '省钱喵友',
-                confirmDeleteComment: '确定要删除这条留言吗？'
+                confirmDeleteComment: '确定要删除这条留言吗？',
+                barcodeLabel: '商品条码 (选填)',
+                barcodePh: '扫描或输入条码数字',
+                scanBarcodeBtn: '扫条码',
+                scannerTitle: '相机扫描商品条码',
+                scannerSub: '对准商品条码即可自动查价或建档',
+                scannerManualPh: '或手动输入条码数字...',
+                scannerPickPhoto: '🖼️ 从相册选条码照',
+                scannerSearching: '🔍 正在查询商品数据库...',
+                scannerCameraErr: '无法开启相机（需使用 HTTPS 网址并允许相机权限），你仍可从相册选照或手动输入条码。',
+                authTabLogin: '登录',
+                authTabRegister: '注册',
+                authLoginSub: '请使用已注册的手机号码登录',
+                authRegSub: '首次使用请先注册账号，注册后即可登录',
+                authPhonePh: '请输入手机号码',
+                authPwdPh: '请输入密码（至少4位）',
+                authPwdConfirmPh: '请再次输入密码',
+                authUsernamePh: '请输入用户名（例：省钱喵友）',
+                authAvatarPick: '选择头像或上传照片',
+                authUploadAvatar: '上传照片',
+                authLoginBtn: '登录进入',
+                authRegBtn: '立即注册',
+                authWorking: '处理中...',
+                authErrPhone: '请输入正确位数的手机号码',
+                authErrPwdLen: '密码长度至少需要 4 位字符',
+                authErrPwdDiff: '两次输入的密码不一致',
+                authErrUsername: '请输入用户名',
+                authErrExists: '❌ 此手机号码已注册，请直接切换至「登录」',
+                authErrNotFound: '❌ 此手机号码尚未注册，请先切换至「注册」',
+                authErrWrongPwd: '❌ 密码错误，请重新输入',
+                authRegOk: '✅ 注册成功！请输入刚设置的密码登录',
+                profileTitle: '账号资料',
+                profileLogout: '退出登录',
+                profileEditName: '修改用户名',
+                profileSaved: '✅ 个人资料已更新',
+                appearanceTitle: '外观',
+                appearanceSub: '语言、字体大小、主题风格',
+                aiKeyMenuTitle: 'AI 密钥',
+                aiKeyMenuSet: '已设置',
+                aiKeyMenuDefault: '默认通道',
+                founderBadge: '创始人',
+                adminBadge: '管理员',
+                userBadge: '用户',
+                userMgmtTitle: '用户管理',
+                userMgmtSub: '查看注册资料、授权管理员、重设密码与删除账号',
+                userMgmtSearchPh: '搜索用户名或电话号码...',
+                userMgmtTotal: '位已注册用户',
+                userMgmtLoading: '正在加载用户资料...',
+                userMgmtEmpty: '找不到符合条件的用户',
+                grantAdmin: '设为管理员',
+                revokeAdmin: '取消管理员',
+                resetPwdBtn: '重设密码',
+                resetPwdPh: '输入新密码（至少4位）',
+                deleteUserBtn: '删除账号',
+                confirmDeleteUser: '确定要永久删除这位用户的账号吗？',
+                registeredAt: '注册于',
+                refreshBtn: '刷新'
             }
         };
 
@@ -582,6 +762,7 @@
                 case 'lock': return <svg {...props}><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
                 case 'map': return <svg {...props}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>;
                 case 'clock': return <svg {...props}><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>;
+                case 'barcode': return <svg {...props}><path d="M3 5v14"/><path d="M8 5v14"/><path d="M12 5v14"/><path d="M17 5v14"/><path d="M21 5v14"/></svg>;
                 default: return <svg {...props}><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/></svg>;
             }
         };
@@ -591,9 +772,20 @@
         // ==========================================
         function App() {
             // 通行密碼鎖（每次打開皆須輸入密碼 8，不自動記憶）
-            const [isUnlocked, setIsUnlocked] = useState(false);
-            const [passcodeInput, setPasscodeInput] = useState('');
-            const [passcodeError, setPasscodeError] = useState(false);
+            const [currentUser, setCurrentUser] = useState(() => safeStorage.getJson('mihou_current_user', null));
+            const isUnlocked = Boolean(currentUser);
+            const [authMode, setAuthMode] = useState('login');
+            const [authAreaCode, setAuthAreaCode] = useState('+853');
+            const [authPhone, setAuthPhone] = useState('');
+            const [authPwd, setAuthPwd] = useState('');
+            const [authPwdConfirm, setAuthPwdConfirm] = useState('');
+            const [authUsername, setAuthUsername] = useState('');
+            const [authAvatar, setAuthAvatar] = useState('🐱');
+            const [authError, setAuthError] = useState('');
+            const [authNotice, setAuthNotice] = useState('');
+            const [authLoading, setAuthLoading] = useState(false);
+            const [editingProfileName, setEditingProfileName] = useState(false);
+            const [profileNameDraft, setProfileNameDraft] = useState('');
 
             // 本機獨立個人偏好與私人清單（100% 不同步至雲端）
             const [lang, setLang] = useState(() => safeStorage.get('mihou_lang', 'zh-Hant'));
@@ -627,7 +819,7 @@
 
             const [showAddItem, setShowAddItem] = useState(false);
             const [newItemForm, setNewItemForm] = useState({
-                name: '', category: '飲料', tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: '', healthScore: '', healthSummary: ''
+                name: '', barcode: '', category: '飲料', tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: '', healthScore: '', healthSummary: ''
             });
             const [scanImages, setScanImages] = useState([]);
             const [isScanning, setIsScanning] = useState(false);
@@ -648,10 +840,23 @@
             const [commentInput, setCommentInput] = useState('');
             const [reviewSubmitting, setReviewSubmitting] = useState(false);
             const voteSeqRef = React.useRef({});
+            const [scannerMode, setScannerMode] = useState(null);
+            const [manualBarcode, setManualBarcode] = useState('');
+            const [scannerError, setScannerError] = useState('');
+            const [barcodeFetching, setBarcodeFetching] = useState(false);
+            const qrInstanceRef = React.useRef(null);
+            const scanHandledRef = React.useRef(false);
 
             const [showStoreModal, setShowStoreModal] = useState(false);
             const [newStoreName, setNewStoreName] = useState('');
             const [showSettings, setShowSettings] = useState(false);
+            const [settingsOpenSection, setSettingsOpenSection] = useState('');
+            const [showUserMgmt, setShowUserMgmt] = useState(false);
+            const [allUsers, setAllUsers] = useState([]);
+            const [usersLoading, setUsersLoading] = useState(false);
+            const [userSearchQuery, setUserSearchQuery] = useState('');
+            const [resetPwdTargetId, setResetPwdTargetId] = useState(null);
+            const [resetPwdInput, setResetPwdInput] = useState('');
             const [newCatName, setNewCatName] = useState('');
 
             // 管理員安全刪除驗證彈窗（密碼：63773337）
@@ -884,7 +1089,8 @@
             };
 
             // 從 Supabase 刪除商品
-            const deleteItemFromDb = async (itemId) => {
+            const deleteItemFromDb = async (itemId, adminPasscode) => {
+                await callBackendApi('adminAction', { subAction: 'deleteItem', itemId, adminPasscode });
                 setItems(prev => {
                     const next = prev.filter(x => x.id !== itemId);
                     safeStorage.setJson('mihou_items_cache', next);
@@ -898,12 +1104,6 @@
                     delete next[itemId];
                     return next;
                 });
-                try {
-                    await sbRequest(`items?id=eq.${encodeURIComponent(itemId)}`, { method: 'DELETE' });
-                    setCloudConnected(true);
-                } catch (err) {
-                    console.error('Delete item error:', err);
-                }
             };
 
             // ==========================================
@@ -1142,7 +1342,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     if (q) {
                         const inName = (item.name || '').toLowerCase().includes(q);
                         const inStore = (item.prices || []).some(p => (p.store || '').toLowerCase().includes(q));
-                        return inName || inStore;
+                        const inBarcode = (item.barcode || '').toLowerCase().includes(q);
+                        return inName || inStore || inBarcode;
                     }
                     if (activeCategory === FAV_CAT_ID) return favorites.includes(item.id);
                     if (activeCategory === BOOKMARK_CAT_ID) return bookmarks.includes(item.id);
@@ -1237,12 +1438,16 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             }, [items, activeRegion, cartMap, t.cartUnpriced]);
 
             const duplicateItem = useMemo(() => {
+                const code = (newItemForm.barcode || '').trim();
                 const name = newItemForm.name.trim().toLowerCase();
-                if (!name) return null;
-                return items.find(
-                    i => (i.region || '澳門') === activeRegion && (i.name || '').trim().toLowerCase() === name
-                ) || null;
-            }, [items, activeRegion, newItemForm.name]);
+                if (!code && !name) return null;
+                return items.find(i => {
+                    if ((i.region || '澳門') !== activeRegion) return false;
+                    if (code && (i.barcode || '').trim() === code) return true;
+                    if (name && (i.name || '').trim().toLowerCase() === name) return true;
+                    return false;
+                }) || null;
+            }, [items, activeRegion, newItemForm.name, newItemForm.barcode]);
 
             const handleSaveNewItem = async () => {
                 const name = newItemForm.name.trim();
@@ -1266,6 +1471,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 const newObj = {
                     id: `item-${now}-${Math.random().toString(36).slice(2, 6)}`,
                     name,
+                    barcode: (newItemForm.barcode || '').trim(),
                     category: newItemForm.category,
                     amount: newItemForm.amount,
                     unit: newItemForm.unit,
@@ -1427,7 +1633,10 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     text,
                     vote: myVote,
                     deviceId,
-                    createdAt: Date.now()
+                       userId: currentUser?.id || '',
+                       isFounder: isFounderAccount(currentUser),
+                       userRole: getUserRole(currentUser),
+                       createdAt: Date.now()
                 };
 
                 // 立即顯示在留言區
@@ -1462,18 +1671,370 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 }
             };
 
-            const handleDeleteComment = async (item, commentId) => {
+            const handleDeleteComment = async (item, commentId, adminPasscode) => {
                 if (!item) return;
-                let latestItem = item;
+                const res = await callBackendApi('adminAction', {
+                    subAction: 'deleteComment',
+                    itemId: item.id,
+                    commentId,
+                    adminPasscode
+                });
+                if (res?.item) {
+                    setItems(prev => {
+                        const next = prev.map(x => (x.id === res.item.id ? res.item : x));
+                        safeStorage.setJson('mihou_items_cache', next);
+                        return next;
+                    });
+                }
+                showToast('🗑️ 留言已刪除');
+            };
+
+            const stopBarcodeScanner = useCallback(async () => {
+                const qr = qrInstanceRef.current;
+                qrInstanceRef.current = null;
+                if (qr) {
+                    try { await qr.stop(); } catch {}
+                    try { qr.clear(); } catch {}
+                }
+            }, []);
+
+            const lookupOpenFoodFacts = async (code) => {
                 try {
-                    const rows = await sbRequest(`items?id=eq.${encodeURIComponent(item.id)}&select=*`);
-                    if (Array.isArray(rows) && rows[0]?.data) {
-                        latestItem = { ...rows[0].data, id: rows[0].id };
+                    const ctrl = new AbortController();
+                    const timer = setTimeout(() => ctrl.abort(), 4500);
+                    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json`, { signal: ctrl.signal });
+                    clearTimeout(timer);
+                    if (!res.ok) return null;
+                    const data = await res.json();
+                    if (data && data.status === 1 && data.product) {
+                        const prod = data.product;
+                        const rawName = prod.product_name_zh_tw || prod.product_name_zh || prod.product_name || '';
+                        const brand = (prod.brands || '').split(',')[0].trim();
+                        const fullName = rawName ? (brand && !rawName.includes(brand) ? `${brand} ${rawName}` : rawName) : brand;
+                        const spec = extractSpec({}, prod.quantity || '');
+                        return {
+                            name: fullName.trim(),
+                            amount: spec.amount || '',
+                            unit: UNITS.includes(spec.unit) ? spec.unit : '',
+                            imageUrl: prod.image_front_small_url || prod.image_url || ''
+                        };
                     }
                 } catch {}
-                const nextComments = (Array.isArray(latestItem.comments) ? latestItem.comments : []).filter(c => c.id !== commentId);
-                await saveItemToDb({ ...latestItem, comments: nextComments, updatedAt: Date.now() });
-                showToast('🗑️ 留言已刪除');
+                return null;
+            };
+
+            const handleBarcodeDetected = useCallback(async (rawCode) => {
+                const code = String(rawCode || '').trim();
+                if (!code || scanHandledRef.current) return;
+                scanHandledRef.current = true;
+                const mode = scannerMode;
+                await stopBarcodeScanner();
+
+                if (mode === 'fill_edit') {
+                    setEditingItem(prev => (prev ? { ...prev, barcode: code } : prev));
+                    setScannerMode(null);
+                    showToast(`✅ 已填入條碼：${code}`);
+                    return;
+                }
+
+                if (mode === 'fill_new') {
+                    setNewItemForm(prev => ({ ...prev, barcode: code }));
+                    setScannerMode(null);
+                    showToast(`✅ 已填入條碼：${code}`);
+                    if (!newItemForm.name.trim()) {
+                        const info = await lookupOpenFoodFacts(code);
+                        if (info && info.name) {
+                            setNewItemForm(prev => ({
+                                ...prev,
+                                name: prev.name || info.name,
+                                amount: prev.amount || info.amount,
+                                unit: info.unit || prev.unit,
+                                imageUrl: prev.imageUrl || info.imageUrl
+                            }));
+                            showToast('✨ 已自動帶入條碼商品資訊！');
+                        }
+                    }
+                    return;
+                }
+
+                // 預設 lookup 模式：先查自己雲端資料庫
+                const found = items.find(
+                    i => (i.region || '澳門') === activeRegion && (i.barcode || '').trim() === code
+                );
+                if (found) {
+                    setScannerMode(null);
+                    setShowSearch(true);
+                    setSearchQuery(code);
+                    showToast(`✅ 找到已建檔商品：${found.name}`);
+                    return;
+                }
+
+                // 找不到則查公開資料庫並開啟新增商品表單
+                setBarcodeFetching(true);
+                const info = await lookupOpenFoodFacts(code);
+                setBarcodeFetching(false);
+                setScannerMode(null);
+
+                const defaultCat = (activeCategory === FAV_CAT_ID || activeCategory === BOOKMARK_CAT_ID || activeCategory === ALL_CAT_ID)
+                    ? (categoryList[0]?.name || '飲料')
+                    : activeCategory;
+                setNewItemForm({
+                    name: info?.name || '',
+                    barcode: code,
+                    category: defaultCat,
+                    tag: '原價',
+                    amount: info?.amount || '',
+                    unit: info?.unit || 'ml',
+                    store: '',
+                    price: '',
+                    imageUrl: info?.imageUrl || '',
+                    healthScore: '',
+                    healthSummary: ''
+                });
+                setScanImages([]);
+                setScanError('');
+                setShowAddItem(true);
+                showToast(info?.name ? '✨ 已從條碼資料庫帶入資訊！' : `📦 新條碼 ${code}，可拍照或手動建檔`);
+            }, [scannerMode, stopBarcodeScanner, items, activeRegion, activeCategory, categoryList, newItemForm.name, showToast]);
+
+            useEffect(() => {
+                if (!scannerMode) {
+                    stopBarcodeScanner();
+                    return;
+                }
+                scanHandledRef.current = false;
+                setScannerError('');
+                setManualBarcode('');
+                let cancelled = false;
+
+                const startCam = async () => {
+                    if (typeof window.Html5Qrcode === 'undefined') {
+                        setScannerError(t.scannerCameraErr);
+                        return;
+                    }
+                    await new Promise(r => setTimeout(r, 150));
+                    if (cancelled) return;
+                    try {
+                        const qr = new window.Html5Qrcode('mihou-barcode-reader');
+                        qrInstanceRef.current = qr;
+                        const formats = window.Html5QrcodeSupportedFormats ? [
+                            window.Html5QrcodeSupportedFormats.EAN_13,
+                            window.Html5QrcodeSupportedFormats.EAN_8,
+                            window.Html5QrcodeSupportedFormats.UPC_A,
+                            window.Html5QrcodeSupportedFormats.UPC_E,
+                            window.Html5QrcodeSupportedFormats.CODE_128,
+                            window.Html5QrcodeSupportedFormats.CODE_39,
+                            window.Html5QrcodeSupportedFormats.QR_CODE
+                        ] : undefined;
+                        await qr.start(
+                            { facingMode: 'environment' },
+                            { fps: 10, qrbox: { width: 250, height: 130 }, formatsToSupport: formats },
+                            (decodedText) => handleBarcodeDetected(decodedText),
+                            () => {}
+                        );
+                    } catch (err) {
+                        if (!cancelled) setScannerError(t.scannerCameraErr);
+                    }
+                };
+                startCam();
+                return () => {
+                    cancelled = true;
+                    stopBarcodeScanner();
+                };
+            }, [scannerMode]);
+
+            const handleScanBarcodePhoto = async (file) => {
+                if (!file || typeof window.Html5Qrcode === 'undefined') return;
+                try {
+                    const tmpQr = new window.Html5Qrcode('mihou-barcode-file-tmp');
+                    const decoded = await tmpQr.scanFile(file, false);
+                    try { tmpQr.clear(); } catch {}
+                    if (decoded) await handleBarcodeDetected(decoded);
+                } catch {
+                    setScannerError('照片中辨識不到條碼，請對焦清楚再試或直接手動輸入數字。');
+                }
+            };
+
+            const handleAuthRegister = async () => {
+                setAuthError('');
+                setAuthNotice('');
+                const digits = authPhone.replace(/\D/g, '');
+                const areaInfo = PHONE_AREA_CODES.find(a => a.code === authAreaCode) || PHONE_AREA_CODES[0];
+                const name = authUsername.trim();
+                if (!name) { setAuthError(t.authErrUsername); return; }
+                if (digits.length !== areaInfo.len) { setAuthError(`${t.authErrPhone}（${authAreaCode} 需 ${areaInfo.len} 位）`); return; }
+                if (authPwd.length < 4) { setAuthError(t.authErrPwdLen); return; }
+                if (authPwd !== authPwdConfirm) { setAuthError(t.authErrPwdDiff); return; }
+
+                setAuthLoading(true);
+                try {
+                    await callBackendApi('register', {
+                        areaCode: authAreaCode,
+                        phone: digits,
+                        username: name,
+                        avatar: authAvatar || '🐱',
+                        passwordHash: hashPassword(authPwd)
+                    });
+                    setAuthMode('login');
+                    setAuthPwd('');
+                    setAuthPwdConfirm('');
+                    setAuthNotice(t.authRegOk);
+                } catch (err) {
+                    if (err.message === 'EXISTS') setAuthError(t.authErrExists);
+                    else setAuthError(`註冊失敗：${err.message}`);
+                } finally {
+                    setAuthLoading(false);
+                }
+            };
+
+            const handleAuthLogin = async () => {
+                setAuthError('');
+                setAuthNotice('');
+                const digits = authPhone.replace(/\D/g, '');
+                const areaInfo = PHONE_AREA_CODES.find(a => a.code === authAreaCode) || PHONE_AREA_CODES[0];
+                if (digits.length !== areaInfo.len) { setAuthError(`${t.authErrPhone}（${authAreaCode} 需 ${areaInfo.len} 位）`); return; }
+                if (!authPwd) { setAuthError(t.authErrPwdLen); return; }
+
+                setAuthLoading(true);
+                try {
+                    const res = await callBackendApi('login', {
+                        areaCode: authAreaCode,
+                        phone: digits,
+                        passwordHash: hashPassword(authPwd)
+                    });
+                    if (res.token) safeStorage.set('mihou_auth_token', res.token);
+                    setCurrentUser(res.user);
+                    safeStorage.setJson('mihou_current_user', res.user);
+                    if (!commentAuthor.trim() && res.user?.username) {
+                        setCommentAuthor(res.user.username);
+                        safeStorage.set('mihou_comment_author', res.user.username);
+                    }
+                    setAuthPwd('');
+                } catch (err) {
+                    if (err.message === 'NOT_FOUND') setAuthError(t.authErrNotFound);
+                    else if (err.message === 'WRONG_PWD') setAuthError(t.authErrWrongPwd);
+                    else setAuthError(`登入失敗：${err.message}`);
+                } finally {
+                    setAuthLoading(false);
+                }
+            };
+
+            const handleAuthLogout = () => {
+                setCurrentUser(null);
+                safeStorage.set('mihou_current_user', '');
+                safeStorage.set('mihou_auth_token', '');
+                setShowSettings(false);
+                setShowUserMgmt(false);
+                setAuthMode('login');
+                setAuthPwd('');
+                setAuthError('');
+                setAuthNotice('');
+            };
+
+            const handleUpdateProfile = async (patchObj) => {
+                if (!currentUser) return;
+                try {
+                    const res = await callBackendApi('updateProfile', patchObj);
+                    if (res?.user) {
+                        setCurrentUser(res.user);
+                        safeStorage.setJson('mihou_current_user', res.user);
+                        if (patchObj.username) {
+                            setCommentAuthor(patchObj.username);
+                            safeStorage.set('mihou_comment_author', patchObj.username);
+                        }
+                        showToast(t.profileSaved);
+                    }
+                } catch (err) {
+                    if (err.status === 401) {
+                        showToast('🔒 請重新登入以更新安全憑證');
+                        handleAuthLogout();
+                    } else {
+                        showToast(`更新失敗：${err.message}`);
+                    }
+                }
+            };
+
+            // 登入後自動同步雲端最新身分權限
+            useEffect(() => {
+                if (!currentUser?.id) return;
+                if (!safeStorage.get('mihou_auth_token', '')) return;
+                let cancelled = false;
+                (async () => {
+                    try {
+                        const res = await callBackendApi('me', {});
+                        if (cancelled || !res?.user) return;
+                        setCurrentUser(res.user);
+                        safeStorage.setJson('mihou_current_user', res.user);
+                    } catch (err) {
+                        if (!cancelled && err.status === 401) handleAuthLogout();
+                    }
+                })();
+                return () => { cancelled = true; };
+            }, [currentUser?.id]);
+
+            const fetchAllUsers = useCallback(async () => {
+                setUsersLoading(true);
+                try {
+                    const res = await callBackendApi('listUsers', {});
+                    setAllUsers(Array.isArray(res?.users) ? res.users : []);
+                } catch (err) {
+                    if (err.status === 401) {
+                        showToast('🔒 請先登出再重新登入一次以啟用安全憑證');
+                        handleAuthLogout();
+                    } else {
+                        showToast(`無法讀取用戶資料：${err.message}`);
+                    }
+                } finally {
+                    setUsersLoading(false);
+                }
+            }, []);
+
+            useEffect(() => {
+                if (showUserMgmt && canManageUsers(currentUser)) {
+                    setUserSearchQuery('');
+                    setResetPwdTargetId(null);
+                    setResetPwdInput('');
+                    fetchAllUsers();
+                }
+            }, [showUserMgmt, currentUser, fetchAllUsers]);
+
+            const handleToggleAdminRole = async (targetUser) => {
+                if (!isFounderAccount(currentUser) || isFounderAccount(targetUser)) return;
+                try {
+                    const res = await callBackendApi('toggleAdmin', { targetUserId: targetUser.id });
+                    if (res?.user) {
+                        setAllUsers(prev => prev.map(u => (u.id === targetUser.id ? res.user : u)));
+                        showToast(res.user.role === 'admin' ? `🛡️ 已將「${targetUser.username}」設為管理員` : `👤 已取消「${targetUser.username}」的管理員權限`);
+                    }
+                } catch (err) {
+                    showToast(`操作失敗：${err.message}`);
+                }
+            };
+
+            const handleResetUserPassword = async (targetUser) => {
+                if (!canManageUsers(currentUser) || isFounderAccount(targetUser)) return;
+                if (resetPwdInput.length < 4) {
+                    showToast(t.authErrPwdLen);
+                    return;
+                }
+                try {
+                    await callBackendApi('resetUserPassword', {
+                        targetUserId: targetUser.id,
+                        newPasswordHash: hashPassword(resetPwdInput)
+                    });
+                    setResetPwdTargetId(null);
+                    setResetPwdInput('');
+                    showToast(`🔑 已重設「${targetUser.username}」的登入密碼`);
+                } catch (err) {
+                    showToast(`重設失敗：${err.message}`);
+                }
+            };
+
+            const handleDeleteUserAccount = async (targetUser, adminPasscode) => {
+                if (!canManageUsers(currentUser) || isFounderAccount(targetUser) || targetUser.id === currentUser?.id) return;
+                await callBackendApi('deleteUser', { targetUserId: targetUser.id, adminPasscode });
+                setAllUsers(prev => prev.filter(u => u.id !== targetUser.id));
+                showToast(`🗑️ 已刪除用戶「${targetUser.username}」`);
             };
 
             const requestAdminDelete = (title, message, onConfirm) => {
@@ -1483,7 +2044,11 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
             };
 
             const handleVerifyAdminDelete = async () => {
-                if (adminPwdInput.trim() !== ADMIN_PASSCODE) {
+                const pwd = adminPwdInput.trim();
+                if (!pwd) { setAdminPwdError(true); return; }
+                try {
+                    await callBackendApi('verifyAdmin', { adminPasscode: pwd });
+                } catch {
                     setAdminPwdError(true);
                     return;
                 }
@@ -1491,16 +2056,23 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 setAdminModal(null);
                 setAdminPwdInput('');
                 setAdminPwdError(false);
-                if (fn) await fn();
+                if (fn) {
+                    try {
+                        await fn(pwd);
+                    } catch (err) {
+                        showToast(`操作失敗：${err.message}`);
+                    }
+                }
             };
 
             // ==========================================
-            // 7. 鎖屏密碼驗證畫面（完整保留原本設計）
+            // 7. 手機號碼登入／註冊畫面（支援 +853 / +852 / +86）
             // ==========================================
             if (!isUnlocked) {
                 return (
                     <div className="min-h-[100dvh] bg-gradient-to-br from-theme-600 to-theme-800 flex items-center justify-center p-5">
-                        <div className="bg-white w-full max-w-sm rounded-[2.2rem] p-7 shadow-2xl text-center space-y-5">
+                        <div className="bg-white w-full max-w-sm rounded-[2.2rem] p-6 shadow-2xl text-center space-y-4">
+                            {/* 繁體 / 簡體切換 */}
                             <div className="flex justify-center gap-2">
                                 <button
                                     onClick={() => setLang('zh-Hant')}
@@ -1516,43 +2088,144 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                 </button>
                             </div>
 
-                            <div className="w-16 h-16 bg-theme-50 text-theme-600 rounded-3xl flex items-center justify-center mx-auto shadow-inner">
-                                <Icon name="lock" className="w-8 h-8" />
-                            </div>
-
                             <div>
                                 <h1 className="text-2xl font-black text-gray-800 tracking-tight">{t.appTitle}</h1>
-                                <p className="text-xs font-bold text-gray-400 mt-1">{t.lockSub}</p>
+                                <p className="text-xs font-bold text-gray-400 mt-1">
+                                    {authMode === 'login' ? t.authLoginSub : t.authRegSub}
+                                </p>
                             </div>
 
+                            {/* 登入 / 註冊切換標籤 */}
+                            <div className="grid grid-cols-2 gap-1.5 bg-gray-100 p-1 rounded-2xl">
+                                <button
+                                    onClick={() => { setAuthMode('login'); setAuthError(''); setAuthNotice(''); }}
+                                    className={`py-2 rounded-xl text-xs font-black transition ${authMode === 'login' ? 'bg-white text-theme-700 shadow-sm' : 'text-gray-500'}`}
+                                >
+                                    {t.authTabLogin}
+                                </button>
+                                <button
+                                    onClick={() => { setAuthMode('register'); setAuthError(''); setAuthNotice(''); }}
+                                    className={`py-2 rounded-xl text-xs font-black transition ${authMode === 'register' ? 'bg-white text-theme-700 shadow-sm' : 'text-gray-500'}`}
+                                >
+                                    {t.authTabRegister}
+                                </button>
+                            </div>
+
+                            {/* 註冊專用：頭像選擇 + 用戶名 */}
+                            {authMode === 'register' && (
+                                <div className="space-y-3 text-left">
+                                    <div className="flex items-center gap-3 bg-gray-50 p-2.5 rounded-2xl border border-gray-100">
+                                        <div className="w-12 h-12 rounded-full bg-theme-50 border border-theme-200 flex items-center justify-center overflow-hidden shrink-0 text-2xl">
+                                            {String(authAvatar).startsWith('data:image') ? (
+                                                <img src={authAvatar} className="w-full h-full object-cover" />
+                                            ) : (
+                                                <span>{authAvatar}</span>
+                                            )}
+                                        </div>
+                                        <div className="flex-1 min-w-0 space-y-1.5">
+                                            <div className="flex items-center justify-between gap-1">
+                                                <span className="text-[11px] font-black text-gray-500">{t.authAvatarPick}</span>
+                                                <label className="text-[11px] font-black text-theme-600 cursor-pointer hover:underline">
+                                                    📷 {t.authUploadAvatar}
+                                                    <input
+                                                        type="file"
+                                                        accept="image/*"
+                                                        className="hidden"
+                                                        onChange={async (e) => {
+                                                            const f = e.target.files?.[0];
+                                                            if (!f) return;
+                                                            const url = await compressImage(f, 220, 0.75);
+                                                            setAuthAvatar(url);
+                                                            e.target.value = '';
+                                                        }}
+                                                    />
+                                                </label>
+                                            </div>
+                                            <div className="flex items-center gap-1.5">
+                                                {AVATAR_PRESETS.map(em => (
+                                                    <button
+                                                        key={em}
+                                                        type="button"
+                                                        onClick={() => setAuthAvatar(em)}
+                                                        className={`w-7 h-7 rounded-full text-sm flex items-center justify-center transition ${authAvatar === em ? 'bg-theme-100 ring-2 ring-theme-500 scale-110' : 'bg-white border border-gray-200'}`}
+                                                    >
+                                                        {em}
+                                                    </button>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <input
+                                        type="text"
+                                        value={authUsername}
+                                        onChange={(e) => { setAuthUsername(e.target.value); setAuthError(''); }}
+                                        placeholder={t.authUsernamePh}
+                                        className="w-full p-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-sm font-bold outline-none transition"
+                                    />
+                                </div>
+                            )}
+
+                            {/* 手機號碼（含 +853 / +852 / +86 區號選擇） */}
+                            <div className="flex gap-2">
+                                <select
+                                    value={authAreaCode}
+                                    onChange={(e) => { setAuthAreaCode(e.target.value); setAuthError(''); }}
+                                    className="px-2.5 py-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-xs font-black text-gray-700 outline-none shrink-0"
+                                >
+                                    {PHONE_AREA_CODES.map(a => (
+                                        <option key={a.code} value={a.code}>{a.label}</option>
+                                    ))}
+                                </select>
+                                <input
+                                    type="tel"
+                                    inputMode="numeric"
+                                    value={authPhone}
+                                    onChange={(e) => { setAuthPhone(e.target.value.replace(/\D/g, '')); setAuthError(''); }}
+                                    placeholder={t.authPhonePh}
+                                    className="flex-1 min-w-0 p-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-sm font-black tracking-wider outline-none transition"
+                                />
+                            </div>
+
+                            {/* 密碼輸入 */}
                             <input
                                 type="password"
-                                inputMode="numeric"
-                                value={passcodeInput}
-                                onChange={(e) => { setPasscodeInput(e.target.value); setPasscodeError(false); }}
+                                value={authPwd}
+                                onChange={(e) => { setAuthPwd(e.target.value); setAuthError(''); }}
                                 onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        if (passcodeInput.trim() === APP_PASSCODE) setIsUnlocked(true);
-                                        else setPasscodeError(true);
-                                    }
+                                    if (e.key === 'Enter' && authMode === 'login') handleAuthLogin();
                                 }}
-                                placeholder={t.lockPlaceholder}
-                                className={`w-full p-4 bg-gray-50 border-2 rounded-2xl text-center text-2xl font-black tracking-widest outline-none transition ${passcodeError ? 'border-red-400 bg-red-50 text-red-600' : 'border-gray-100 focus:border-theme-500'}`}
-                                autoFocus
+                                placeholder={t.authPwdPh}
+                                className="w-full p-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-sm font-bold outline-none transition"
                             />
 
-                            {passcodeError && (
-                                <p className="text-xs font-black text-red-500">{t.lockError}</p>
+                            {/* 註冊專用：確認密碼 */}
+                            {authMode === 'register' && (
+                                <input
+                                    type="password"
+                                    value={authPwdConfirm}
+                                    onChange={(e) => { setAuthPwdConfirm(e.target.value); setAuthError(''); }}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleAuthRegister();
+                                    }}
+                                    placeholder={t.authPwdConfirmPh}
+                                    className="w-full p-3 bg-gray-50 border-2 border-gray-100 focus:border-theme-500 rounded-2xl text-sm font-bold outline-none transition"
+                                />
+                            )}
+
+                            {authNotice && (
+                                <p className="text-xs font-black text-emerald-600 bg-emerald-50 py-2 px-3 rounded-xl">{authNotice}</p>
+                            )}
+                            {authError && (
+                                <p className="text-xs font-black text-red-500 bg-red-50 py-2 px-3 rounded-xl">{authError}</p>
                             )}
 
                             <button
-                                onClick={() => {
-                                    if (passcodeInput.trim() === APP_PASSCODE) setIsUnlocked(true);
-                                    else setPasscodeError(true);
-                                }}
-                                className="w-full py-4 bg-theme-600 hover:bg-theme-700 text-white rounded-2xl font-black text-base shadow-lg active:scale-95 transition"
+                                disabled={authLoading}
+                                onClick={authMode === 'login' ? handleAuthLogin : handleAuthRegister}
+                                className="w-full py-3.5 bg-theme-600 hover:bg-theme-700 text-white rounded-2xl font-black text-base shadow-lg active:scale-95 transition disabled:opacity-60"
                             >
-                                {t.lockBtn}
+                                {authLoading ? t.authWorking : (authMode === 'login' ? t.authLoginBtn : t.authRegBtn)}
                             </button>
                         </div>
                     </div>
@@ -1615,6 +2288,13 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                     <Icon name="search" className="w-4 h-4" />
                                 </button>
                                 <button
+                                    onClick={() => setScannerMode('lookup')}
+                                    className="w-9 h-9 bg-white/15 text-white rounded-2xl flex items-center justify-center transition active:scale-95"
+                                    aria-label="Scan Barcode"
+                                >
+                                    <Icon name="barcode" className="w-4 h-4" />
+                                </button>
+                                <button
                                     onClick={() => setShowCart(true)}
                                     className="relative w-9 h-9 bg-white/15 text-white rounded-2xl flex items-center justify-center transition active:scale-95"
                                     aria-label="Cart"
@@ -1640,6 +2320,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             : activeCategory;
                                         setNewItemForm({
                                             name: '',
+                                            barcode: '',
                                             category: defaultCat,
                                             tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: '', healthScore: '', healthSummary: ''
                                         });
@@ -1876,8 +2557,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                                         requestAdminDelete(
                                                                             t.adminPwdTitle,
                                                                             `${t.confirmDelete}（${item.name}）`,
-                                                                            async () => {
-                                                                                await deleteItemFromDb(item.id);
+                                                                            async (adminPwd) => {
+                                                                                await deleteItemFromDb(item.id, adminPwd);
                                                                                 showToast('🗑️ 商品已刪除');
                                                                             }
                                                                         );
@@ -1958,8 +2639,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                                             requestAdminDelete(
                                                                                 t.adminPwdTitle,
                                                                                 `${t.confirmDelete}（${item.name}）`,
-                                                                                async () => {
-                                                                                    await deleteItemFromDb(item.id);
+                                                                                async (adminPwd) => {
+                                                                                    await deleteItemFromDb(item.id, adminPwd);
                                                                                     showToast('🗑️ 商品已刪除');
                                                                                 }
                                                                             );
@@ -2427,6 +3108,28 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             />
                                         </div>
 
+                                        <div>
+                                            <label className="text-xs font-black text-gray-500 mb-1 block">{t.barcodeLabel}</label>
+                                            <div className="flex gap-2">
+                                                <input
+                                                    type="text"
+                                                    inputMode="numeric"
+                                                    value={newItemForm.barcode || ''}
+                                                    onChange={(e) => setNewItemForm(p => ({ ...p, barcode: e.target.value }))}
+                                                    placeholder={t.barcodePh}
+                                                    className="flex-1 p-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-mono font-bold outline-none focus:border-theme-500"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setScannerMode('fill_new')}
+                                                    className="px-3.5 bg-theme-50 text-theme-700 border border-theme-200 rounded-2xl text-xs font-black inline-flex items-center gap-1 active:scale-95 transition shrink-0"
+                                                >
+                                                    <Icon name="barcode" className="w-3.5 h-3.5" />
+                                                    {t.scanBarcodeBtn}
+                                                </button>
+                                            </div>
+                                        </div>
+
                                         <div className="grid grid-cols-3 gap-2">
                                             <div>
                                                 <label className="text-xs font-black text-gray-500 mb-1 block">{t.category}</label>
@@ -2540,6 +3243,28 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             onChange={(e) => setEditingItem(p => ({ ...p, name: e.target.value }))}
                                             className="w-full p-3 bg-gray-50 border border-gray-200 rounded-2xl text-sm font-bold outline-none focus:border-theme-500"
                                         />
+                                    </div>
+
+                                    <div>
+                                        <label className="text-xs font-black text-gray-500 mb-1 block">{t.barcodeLabel}</label>
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="text"
+                                                inputMode="numeric"
+                                                value={editingItem.barcode || ''}
+                                                onChange={(e) => setEditingItem(p => ({ ...p, barcode: e.target.value }))}
+                                                placeholder={t.barcodePh}
+                                                className="flex-1 p-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-mono font-bold outline-none focus:border-theme-500"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => setScannerMode('fill_edit')}
+                                                className="px-3.5 bg-theme-50 text-theme-700 border border-theme-200 rounded-2xl text-xs font-black inline-flex items-center gap-1 active:scale-95 transition shrink-0"
+                                            >
+                                                <Icon name="barcode" className="w-3.5 h-3.5" />
+                                                {t.scanBarcodeBtn}
+                                            </button>
+                                        </div>
                                     </div>
 
                                     <div className="grid grid-cols-3 gap-2">
@@ -2899,78 +3624,226 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                     </button>
                                 </div>
 
-                                {/* 介面語言 */}
-                                <div className="space-y-2">
-                                    <p className="text-xs font-black text-gray-600">🌐 {t.langLabel} <span className="text-gray-400 font-medium">{t.localNote}</span></p>
-                                    <div className="grid grid-cols-2 gap-2">
-                                        <button
-                                            onClick={() => setLang('zh-Hant')}
-                                            className={`py-2.5 rounded-2xl text-xs font-black transition ${lang === 'zh-Hant' ? 'bg-theme-600 text-white shadow' : 'bg-gray-100 text-gray-600'}`}
-                                        >
-                                            繁體中文 (港澳)
-                                        </button>
-                                        <button
-                                            onClick={() => setLang('zh-Hans')}
-                                            className={`py-2.5 rounded-2xl text-xs font-black transition ${lang === 'zh-Hans' ? 'bg-theme-600 text-white shadow' : 'bg-gray-100 text-gray-600'}`}
-                                        >
-                                            简体中文 (内地)
-                                        </button>
-                                    </div>
-                                </div>
-
-                                {/* 字體大小 */}
-                                <div className="space-y-2">
-                                    <p className="text-xs font-black text-gray-600">🔠 {t.fontLabel}</p>
-                                    <div className="grid grid-cols-3 gap-2">
-                                        {[
-                                            { id: 'normal', label: t.fontNormal },
-                                            { id: 'large', label: t.fontLarge },
-                                            { id: 'xlarge', label: t.fontXLarge }
-                                        ].map(f => (
-                                            <button
-                                                key={f.id}
-                                                onClick={() => setFontSize(f.id)}
-                                                className={`py-2.5 rounded-2xl text-xs font-black transition ${fontSize === f.id ? 'bg-theme-600 text-white shadow' : 'bg-gray-100 text-gray-600'}`}
-                                            >
-                                                {f.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                {/* 主題風格 */}
-                                <div className="space-y-2">
-                                    <p className="text-xs font-black text-gray-600">🎨 {t.themeLabel} <span className="text-gray-400 font-medium">{t.localNote}</span></p>
-                                    <div className="flex items-center gap-3">
-                                        {Object.keys(THEMES).map(k => (
-                                            <button
-                                                key={k}
-                                                onClick={() => setThemeKey(k)}
-                                                style={{ backgroundColor: THEMES[k][500] }}
-                                                className={`w-10 h-10 rounded-full transition ${themeKey === k ? 'ring-4 ring-gray-300 scale-110' : 'opacity-80 hover:opacity-100'}`}
-                                                title={THEMES[k].name}
+                                {/* 帳號資料（頭像、用戶名、登入電話） */}
+                                {currentUser && (
+                                    <div className="bg-theme-50/70 border border-theme-100 rounded-3xl p-3.5 flex items-center gap-3">
+                                        <label className="relative w-14 h-14 rounded-full bg-white border-2 border-theme-200 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer text-2xl shadow-xs">
+                                            {String(currentUser.avatar || '').startsWith('data:image') ? (
+                                                <img src={currentUser.avatar} className="w-full h-full object-cover" />
+                                            ) : (
+                                                <span>{currentUser.avatar || '🐱'}</span>
+                                            )}
+                                            <span className="absolute bottom-0 inset-x-0 bg-black/45 text-white text-[9px] font-black text-center py-0.5">換圖</span>
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                className="hidden"
+                                                onChange={async (e) => {
+                                                    const f = e.target.files?.[0];
+                                                    if (!f) return;
+                                                    const url = await compressImage(f, 220, 0.75);
+                                                    await handleUpdateProfile({ avatar: url });
+                                                    e.target.value = '';
+                                                }}
                                             />
-                                        ))}
+                                        </label>
+
+                                        <div className="flex-1 min-w-0 space-y-1">
+                                            {editingProfileName ? (
+                                                <div className="flex items-center gap-1">
+                                                    <input
+                                                        type="text"
+                                                        value={profileNameDraft}
+                                                        onChange={(e) => setProfileNameDraft(e.target.value)}
+                                                        className="flex-1 min-w-0 px-2 py-1 bg-white border border-theme-300 rounded-lg text-xs font-black outline-none"
+                                                        autoFocus
+                                                    />
+                                                    <button
+                                                        onClick={async () => {
+                                                            const trimmed = profileNameDraft.trim();
+                                                            if (trimmed) await handleUpdateProfile({ username: trimmed });
+                                                            setEditingProfileName(false);
+                                                        }}
+                                                        className="px-2 py-1 bg-theme-600 text-white rounded-lg text-[11px] font-black shrink-0"
+                                                    >
+                                                        {t.confirm}
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <div className="flex items-center gap-1.5">
+                                                    <p className="text-sm font-black text-gray-800 truncate">{currentUser.username}</p>
+                                                    <button
+                                                        onClick={() => {
+                                                            setProfileNameDraft(currentUser.username || '');
+                                                            setEditingProfileName(true);
+                                                        }}
+                                                        className="text-gray-400 hover:text-theme-600 p-0.5 shrink-0"
+                                                        aria-label={t.profileEditName}
+                                                    >
+                                                        <Icon name="pencil" className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    {(() => {
+                                                        const r = getUserRole(currentUser);
+                                                        if (r === 'founder') {
+                                                            return (
+                                                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-white shadow-xs shrink-0">
+                                                                    👑 {t.founderBadge}
+                                                                </span>
+                                                            );
+                                                        }
+                                                        if (r === 'admin') {
+                                                            return (
+                                                                <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-500 text-white shadow-xs shrink-0">
+                                                                    🛡️ {t.adminBadge}
+                                                                </span>
+                                                            );
+                                                        }
+                                                        return (
+                                                            <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gray-200 text-gray-600 shrink-0">
+                                                                👤 {t.userBadge}
+                                                            </span>
+                                                        );
+                                                    })()}
+                                                </div>
+                                            )}
+                                            <p className="text-xs font-bold text-theme-700 font-mono">📱 {currentUser.fullPhone}</p>
+                                        </div>
+
+                                        <button
+                                            onClick={handleAuthLogout}
+                                            className="px-3 py-1.5 bg-white border border-rose-200 text-rose-600 rounded-xl text-xs font-black hover:bg-rose-50 active:scale-95 transition shrink-0"
+                                        >
+                                            {t.profileLogout}
+                                        </button>
                                     </div>
+                                )}
+
+                                {/* 外觀（統一收合：語言、字體、主題風格） */}
+                                <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSettingsOpenSection(prev => (prev === 'appearance' ? '' : 'appearance'))}
+                                        className="w-full px-4 py-3.5 flex items-center justify-between gap-2 hover:bg-gray-50 transition"
+                                    >
+                                        <div className="text-left">
+                                            <p className="text-sm font-black text-gray-800">🎨 {t.appearanceTitle}</p>
+                                            <p className="text-[11px] font-bold text-gray-400 mt-0.5">{t.appearanceSub}</p>
+                                        </div>
+                                        <span className={`text-gray-400 text-xs font-black transition-transform ${settingsOpenSection === 'appearance' ? 'rotate-90' : ''}`}>▶</span>
+                                    </button>
+
+                                    {settingsOpenSection === 'appearance' && (
+                                        <div className="px-4 pb-4 pt-2 border-t border-gray-100 bg-gray-50/50 space-y-4">
+                                            {/* 介面語言 */}
+                                            <div className="space-y-2">
+                                                <p className="text-xs font-black text-gray-600">🌐 {t.langLabel} <span className="text-gray-400 font-medium">{t.localNote}</span></p>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <button
+                                                        onClick={() => setLang('zh-Hant')}
+                                                        className={`py-2.5 rounded-2xl text-xs font-black transition ${lang === 'zh-Hant' ? 'bg-theme-600 text-white shadow' : 'bg-white border border-gray-200 text-gray-600'}`}
+                                                    >
+                                                        繁體中文 (港澳)
+                                                    </button>
+                                                    <button
+                                                        onClick={() => setLang('zh-Hans')}
+                                                        className={`py-2.5 rounded-2xl text-xs font-black transition ${lang === 'zh-Hans' ? 'bg-theme-600 text-white shadow' : 'bg-white border border-gray-200 text-gray-600'}`}
+                                                    >
+                                                        简体中文 (内地)
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {/* 字體大小 */}
+                                            <div className="space-y-2">
+                                                <p className="text-xs font-black text-gray-600">🔠 {t.fontLabel}</p>
+                                                <div className="grid grid-cols-3 gap-2">
+                                                    {[
+                                                        { id: 'normal', label: t.fontNormal },
+                                                        { id: 'large', label: t.fontLarge },
+                                                        { id: 'xlarge', label: t.fontXLarge }
+                                                    ].map(f => (
+                                                        <button
+                                                            key={f.id}
+                                                            onClick={() => setFontSize(f.id)}
+                                                            className={`py-2.5 rounded-2xl text-xs font-black transition ${fontSize === f.id ? 'bg-theme-600 text-white shadow' : 'bg-white border border-gray-200 text-gray-600'}`}
+                                                        >
+                                                            {f.label}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            {/* 主題風格 */}
+                                            <div className="space-y-2">
+                                                <p className="text-xs font-black text-gray-600">🎨 {t.themeLabel} <span className="text-gray-400 font-medium">{t.localNote}</span></p>
+                                                <div className="flex items-center gap-3">
+                                                    {Object.keys(THEMES).map(k => (
+                                                        <button
+                                                            key={k}
+                                                            onClick={() => setThemeKey(k)}
+                                                            style={{ backgroundColor: THEMES[k][500] }}
+                                                            className={`w-9 h-9 rounded-full transition ${themeKey === k ? 'ring-4 ring-gray-300 scale-110' : 'opacity-80 hover:opacity-100'}`}
+                                                            title={THEMES[k].name}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
 
-                                {/* AI 金鑰 */}
-                                <div className="space-y-1.5">
-                                    <p className="text-xs font-black text-gray-600">🔑 {t.apiKeyLabel}</p>
-                                    <input
-                                        type="password"
-                                        value={apiKey}
-                                        onChange={(e) => {
-                                            setApiKey(e.target.value);
-                                            safeStorage.set('mihou_gemini_key', e.target.value.trim());
-                                        }}
-                                        placeholder="AIzaSy..."
-                                        className="w-full p-3 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-mono outline-none focus:border-theme-500"
-                                    />
-                                    <p className={`text-[11px] font-bold ${apiKey.trim() ? 'text-emerald-600' : 'text-gray-400'}`}>
-                                        {apiKey.trim() ? t.apiKeySaved : t.apiKeyEmpty}
-                                    </p>
+                                {/* AI 金鑰（獨立收合） */}
+                                <div className="border border-gray-200 rounded-2xl overflow-hidden bg-white">
+                                    <button
+                                        type="button"
+                                        onClick={() => setSettingsOpenSection(prev => (prev === 'apikey' ? '' : 'apikey'))}
+                                        className="w-full px-4 py-3.5 flex items-center justify-between gap-2 hover:bg-gray-50 transition"
+                                    >
+                                        <div className="text-left">
+                                            <p className="text-sm font-black text-gray-800">🔑 {t.aiKeyMenuTitle}</p>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <span className={`text-[11px] font-black px-2 py-0.5 rounded-full ${apiKey.trim() ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
+                                                {apiKey.trim() ? t.aiKeyMenuSet : t.aiKeyMenuDefault}
+                                            </span>
+                                            <span className={`text-gray-400 text-xs font-black transition-transform ${settingsOpenSection === 'apikey' ? 'rotate-90' : ''}`}>▶</span>
+                                        </div>
+                                    </button>
+
+                                    {settingsOpenSection === 'apikey' && (
+                                        <div className="px-4 pb-4 pt-3 border-t border-gray-100 bg-gray-50/50 space-y-2">
+                                            <p className="text-xs font-black text-gray-600">{t.apiKeyLabel}</p>
+                                            <input
+                                                type="password"
+                                                value={apiKey}
+                                                onChange={(e) => {
+                                                    setApiKey(e.target.value);
+                                                    safeStorage.set('mihou_gemini_key', e.target.value.trim());
+                                                }}
+                                                placeholder="AIzaSy..."
+                                                className="w-full p-3 bg-white border border-gray-200 rounded-2xl text-xs font-mono outline-none focus:border-theme-500"
+                                            />
+                                            <p className={`text-[11px] font-bold ${apiKey.trim() ? 'text-emerald-600' : 'text-gray-400'}`}>
+                                                {apiKey.trim() ? t.apiKeySaved : t.apiKeyEmpty}
+                                            </p>
+                                        </div>
+                                    )}
                                 </div>
+
+                                {/* 用戶管理入口（僅創始人與管理員可見，一般用戶完全隱藏） */}
+                                {canManageUsers(currentUser) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowUserMgmt(true)}
+                                        className="w-full border border-amber-200 bg-amber-50/60 hover:bg-amber-50 rounded-2xl px-4 py-3.5 flex items-center justify-between gap-2 transition active:scale-[0.99]"
+                                    >
+                                        <div className="text-left">
+                                            <p className="text-sm font-black text-gray-800">👥 {t.userMgmtTitle}</p>
+                                            <p className="text-[11px] font-bold text-amber-700/80 mt-0.5">{t.userMgmtSub}</p>
+                                        </div>
+                                        <span className="text-amber-600 text-xs font-black shrink-0">▶</span>
+                                    </button>
+                                )}
 
                                 {/* 分類管理（刪除須管理員密碼） */}
                                 <div className="space-y-2">
@@ -3308,6 +4181,16 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                         <div className="flex items-center justify-between gap-2">
                                                             <div className="flex items-center gap-1.5 min-w-0">
                                                                 <span className="text-xs font-black text-gray-800 truncate">{c.author || t.defaultAuthor}</span>
+                                                                   {(c.isFounder || c.userId === FOUNDER_USER_ID) && (
+                                                                       <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-white shadow-2xs shrink-0">
+                                                                           👑 {t.founderBadge}
+                                                                       </span>
+                                                                   )}
+                                                                   {!(c.isFounder || c.userId === FOUNDER_USER_ID) && c.userRole === 'admin' && (
+                                                                       <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-1.5 py-0.5 rounded-full bg-indigo-500 text-white shadow-2xs shrink-0">
+                                                                           🛡️ {t.adminBadge}
+                                                                       </span>
+                                                                   )}
                                                                 {c.vote === 'up' && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">👍</span>}
                                                                 {c.vote === 'down' && <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-600">👎</span>}
                                                                 <span className="text-[10px] font-bold text-gray-400">{timeStr}</span>
@@ -3316,7 +4199,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                                 onClick={() => requestAdminDelete(
                                                                     t.adminPwdTitle,
                                                                     t.confirmDeleteComment,
-                                                                    () => handleDeleteComment(activeReviewItem, c.id)
+                                                                    (adminPwd) => handleDeleteComment(activeReviewItem, c.id, adminPwd)
                                                                 )}
                                                                 className="text-gray-300 hover:text-red-500 p-0.5 shrink-0"
                                                                 aria-label="Delete comment"
@@ -3359,6 +4242,242 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                 {t.commentSendBtn}
                                             </button>
                                         </div>
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
+                    {/* ========================================== */}
+                    {/* 彈窗 9：相機掃描商品條碼 */}
+                    {/* ========================================== */}
+                    {scannerMode && (
+                        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[140] flex items-end sm:items-center justify-center p-3">
+                            <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl space-y-4">
+                                <div className="flex justify-between items-start gap-2">
+                                    <div>
+                                        <h3 className="text-base font-black text-gray-800">📷 {t.scannerTitle}</h3>
+                                        <p className="text-[11px] font-bold text-gray-400 mt-0.5">{t.scannerSub}</p>
+                                    </div>
+                                    <button onClick={() => setScannerMode(null)} className="p-2 text-gray-400 hover:text-gray-600">
+                                        <Icon name="x" className="w-5 h-5" />
+                                    </button>
+                                </div>
+
+                                <div className="rounded-2xl overflow-hidden bg-gray-900 min-h-[210px] relative flex items-center justify-center">
+                                    <div id="mihou-barcode-reader" className="w-full" />
+                                    {barcodeFetching && (
+                                        <div className="absolute inset-0 bg-black/70 text-white text-xs font-black flex items-center justify-center">
+                                            {t.scannerSearching}
+                                        </div>
+                                    )}
+                                </div>
+                                <div id="mihou-barcode-file-tmp" className="hidden" />
+
+                                {scannerError && (
+                                    <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold p-3 rounded-2xl leading-relaxed">
+                                        {scannerError}
+                                    </div>
+                                )}
+
+                                <label className="w-full py-2.5 bg-theme-50 border border-dashed border-theme-300 text-theme-700 rounded-2xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition">
+                                    <span>{t.scannerPickPhoto}</span>
+                                    <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                            const f = e.target.files?.[0];
+                                            if (f) handleScanBarcodePhoto(f);
+                                            e.target.value = '';
+                                        }}
+                                    />
+                                </label>
+
+                                <div className="flex gap-2">
+                                    <input
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={manualBarcode}
+                                        onChange={(e) => setManualBarcode(e.target.value)}
+                                        onKeyDown={(e) => e.key === 'Enter' && manualBarcode.trim() && handleBarcodeDetected(manualBarcode)}
+                                        placeholder={t.scannerManualPh}
+                                        className="flex-1 p-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-mono font-bold outline-none focus:border-theme-500"
+                                    />
+                                    <button
+                                        disabled={!manualBarcode.trim() || barcodeFetching}
+                                        onClick={() => handleBarcodeDetected(manualBarcode)}
+                                        className="px-4 bg-theme-600 text-white rounded-2xl text-xs font-black active:scale-95 transition disabled:opacity-50"
+                                    >
+                                        {t.confirm}
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ========================================== */}
+                    {/* 彈窗 10：用戶管理（創始人／管理員專屬） */}
+                    {/* ========================================== */}
+                    {showUserMgmt && canManageUsers(currentUser) && (() => {
+                        const q = userSearchQuery.trim().toLowerCase();
+                        const visibleUsers = allUsers.filter(u => {
+                            if (!q) return true;
+                            return (u.username || '').toLowerCase().includes(q)
+                                || (u.fullPhone || '').toLowerCase().includes(q)
+                                || (u.phone || '').includes(q);
+                        });
+                        const amFounder = isFounderAccount(currentUser);
+
+                        return (
+                            <div className="fixed inset-0 bg-black/55 backdrop-blur-sm z-[120] flex items-end sm:items-center justify-center p-3">
+                                <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-3.5">
+                                    <div className="flex justify-between items-start gap-2 shrink-0">
+                                        <div>
+                                            <h3 className="text-lg font-black text-gray-800">👥 {t.userMgmtTitle}</h3>
+                                            <p className="text-xs font-bold text-theme-600 mt-0.5">
+                                                共 {allUsers.length} {t.userMgmtTotal}
+                                            </p>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <button
+                                                onClick={fetchAllUsers}
+                                                disabled={usersLoading}
+                                                className="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-black transition disabled:opacity-50"
+                                            >
+                                                🔄 {t.refreshBtn}
+                                            </button>
+                                            <button onClick={() => setShowUserMgmt(false)} className="p-2 text-gray-400 hover:text-gray-600">
+                                                <Icon name="x" className="w-5 h-5" />
+                                            </button>
+                                        </div>
+                                    </div>
+
+                                    <input
+                                        type="text"
+                                        value={userSearchQuery}
+                                        onChange={(e) => setUserSearchQuery(e.target.value)}
+                                        placeholder={t.userMgmtSearchPh}
+                                        className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-2xl text-xs font-bold outline-none focus:border-theme-500 shrink-0"
+                                    />
+
+                                    <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+                                        {usersLoading && allUsers.length === 0 ? (
+                                            <div className="py-10 text-center text-xs font-bold text-gray-400">
+                                                {t.userMgmtLoading}
+                                            </div>
+                                        ) : visibleUsers.length === 0 ? (
+                                            <div className="py-10 text-center bg-gray-50 rounded-2xl text-xs font-bold text-gray-400">
+                                                {t.userMgmtEmpty}
+                                            </div>
+                                        ) : (
+                                            visibleUsers.map(u => {
+                                                const role = getUserRole(u);
+                                                const isTargetFounder = role === 'founder';
+                                                const isTargetAdmin = role === 'admin';
+                                                const isSelf = u.id === currentUser?.id;
+                                                const canOperateTarget = !isTargetFounder && !isSelf && (amFounder || role === 'user');
+                                                const regDate = u.createdAt
+                                                    ? new Date(u.createdAt).toLocaleDateString('zh-HK', { year: 'numeric', month: '2-digit', day: '2-digit' })
+                                                    : '';
+
+                                                return (
+                                                    <div key={u.id} className="bg-gray-50/90 border border-gray-100 rounded-2xl p-3 space-y-2.5">
+                                                        <div className="flex items-center gap-3">
+                                                            <div className="w-11 h-11 rounded-full bg-white border border-gray-200 flex items-center justify-center overflow-hidden shrink-0 text-xl">
+                                                                {String(u.avatar || '').startsWith('data:image') ? (
+                                                                    <img src={u.avatar} className="w-full h-full object-cover" />
+                                                                ) : (
+                                                                    <span>{u.avatar || '🐱'}</span>
+                                                                )}
+                                                            </div>
+                                                            <div className="flex-1 min-w-0 space-y-0.5">
+                                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                                    <span className="text-sm font-black text-gray-800 truncate">{u.username || '未命名'}</span>
+                                                                    {isTargetFounder ? (
+                                                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-yellow-500 text-white">
+                                                                            👑 {t.founderBadge}
+                                                                        </span>
+                                                                    ) : isTargetAdmin ? (
+                                                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-indigo-500 text-white">
+                                                                            🛡️ {t.adminBadge}
+                                                                        </span>
+                                                                    ) : (
+                                                                        <span className="inline-flex items-center gap-0.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-gray-200 text-gray-600">
+                                                                            👤 {t.userBadge}
+                                                                        </span>
+                                                                    )}
+                                                                </div>
+                                                                <p className="text-xs font-bold text-theme-700 font-mono">📱 {u.fullPhone || `${u.areaCode || ''} ${u.phone || ''}`}</p>
+                                                                {regDate && (
+                                                                    <p className="text-[10px] font-bold text-gray-400">{t.registeredAt} {regDate}</p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+
+                                                        {canOperateTarget && (
+                                                            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-gray-200/70">
+                                                                {amFounder && (
+                                                                    <button
+                                                                        onClick={() => handleToggleAdminRole(u)}
+                                                                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-black transition active:scale-95 ${
+                                                                            isTargetAdmin
+                                                                                ? 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                                                                                : 'bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100'
+                                                                        }`}
+                                                                    >
+                                                                        {isTargetAdmin ? `↩️ ${t.revokeAdmin}` : `🛡️ ${t.grantAdmin}`}
+                                                                    </button>
+                                                                )}
+                                                                <button
+                                                                    onClick={() => {
+                                                                        if (resetPwdTargetId === u.id) {
+                                                                            setResetPwdTargetId(null);
+                                                                            setResetPwdInput('');
+                                                                        } else {
+                                                                            setResetPwdTargetId(u.id);
+                                                                            setResetPwdInput('');
+                                                                        }
+                                                                    }}
+                                                                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition active:scale-95"
+                                                                >
+                                                                    🔑 {t.resetPwdBtn}
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => requestAdminDelete(
+                                                                        t.adminPwdTitle,
+                                                                        `${t.confirmDeleteUser}（${u.username} / ${u.fullPhone}）`,
+                                                                        (adminPwd) => handleDeleteUserAccount(u, adminPwd)
+                                                                    )}
+                                                                    className="px-2.5 py-1.5 rounded-xl text-[11px] font-black bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100 transition active:scale-95"
+                                                                >
+                                                                    🗑️ {t.deleteUserBtn}
+                                                                </button>
+                                                            </div>
+                                                        )}
+
+                                                        {resetPwdTargetId === u.id && (
+                                                            <div className="flex gap-1.5 pt-1">
+                                                                <input
+                                                                    type="text"
+                                                                    value={resetPwdInput}
+                                                                    onChange={(e) => setResetPwdInput(e.target.value)}
+                                                                    placeholder={t.resetPwdPh}
+                                                                    className="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl text-xs font-bold outline-none"
+                                                                    autoFocus
+                                                                />
+                                                                <button
+                                                                    onClick={() => handleResetUserPassword(u)}
+                                                                    className="px-3 py-1.5 bg-theme-600 text-white rounded-xl text-xs font-black shrink-0"
+                                                                >
+                                                                    {t.confirm}
+                                                                </button>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            })
+                                        )}
                                     </div>
                                 </div>
                             </div>
