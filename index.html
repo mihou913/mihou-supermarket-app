@@ -1943,6 +1943,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 setNewPwdInput('');
                 setConfirmNewPwdInput('');
                 setChangePwdError('');
+                setShowSettings(false);
                 setShowChangePwd(true);
             };
 
@@ -4123,7 +4124,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     {/* ========================================== */}
                                         {showChangePwd && (
                         <div
-                            className="fixed inset-0 z-[95] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+                            className="fixed inset-0 z-[999] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
                             onClick={() => !changePwdLoading && setShowChangePwd(false)}
                         >
                             <div
