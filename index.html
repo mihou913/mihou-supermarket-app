@@ -3674,7 +3674,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
 
                                 {/* 帳號資料（頭像、用戶名、登入電話） */}
                                 {currentUser && (
-                                    <div className="bg-theme-50/70 border border-theme-100 rounded-3xl p-3.5 flex items-center gap-3">
+                                    <div className="bg-theme-50/70 border border-theme-100 rounded-3xl p-3.5 flex items-center gap-3 flex-wrap">
                                         <label className="relative w-14 h-14 rounded-full bg-white border-2 border-theme-200 flex items-center justify-center overflow-hidden shrink-0 cursor-pointer text-2xl shadow-xs">
                                             {String(currentUser.avatar || '').startsWith('data:image') ? (
                                                 <img src={currentUser.avatar} className="w-full h-full object-cover" />
@@ -3718,7 +3718,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                     </button>
                                                 </div>
                                             ) : (
-                                                <div className="flex items-center gap-1.5">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
                                                     <p className="text-sm font-black text-gray-800 truncate">{currentUser.username}</p>
                                                     <button
                                                         onClick={() => {
@@ -3757,20 +3757,24 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             <p className="text-xs font-bold text-theme-700 font-mono">📱 {currentUser.fullPhone}</p>
                                         </div>
 
-                                        <button
+                                        
+                                    
+<div className="w-full flex items-center gap-2 pt-2.5 mt-2 border-t border-gray-100">
+<button
                                                     type="button"
                                                     onClick={handleOpenChangePwd}
-                                                    className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold transition-colors flex items-center gap-1"
+                                                    className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 text-xs font-bold transition-colors flex items-center gap-1 flex-1 justify-center py-2"
                                                 >
                                                     🔑 修改密碼
                                                 </button>
                                                 <button
                                             onClick={handleAuthLogout}
-                                            className="px-3 py-1.5 bg-white border border-rose-200 text-rose-600 rounded-xl text-xs font-black hover:bg-rose-50 active:scale-95 transition shrink-0"
+                                            className="px-3 py-1.5 bg-white border border-rose-200 text-rose-600 rounded-xl text-xs font-black hover:bg-rose-50 active:scale-95 transition shrink-0 flex-1 justify-center py-2 text-center"
                                         >
                                             {t.profileLogout}
                                         </button>
-                                    </div>
+</div>
+</div>
                                 )}
 
                                 {/* 外觀（統一收合：語言、字體、主題風格） */}
