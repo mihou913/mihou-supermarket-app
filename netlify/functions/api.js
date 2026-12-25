@@ -2,6 +2,31 @@ const crypto = require('crypto');
 
 const FOUNDER_USER_ID = 'user_853_63773337';
 
+const VIP_TIERS = [
+    { key: 'vip', name: 'VIP', minUploads: 0, minInvites: 0 },
+    { key: 'gold', name: '黃金VIP', minUploads: 5, minInvites: 2 },
+    { key: 'platinum', name: '白金VIP', minUploads: 15, minInvites: 5 },
+    { key: 'black_gold', name: '黑金VIP', minUploads: 30, minInvites: 10 },
+    { key: 'black_diamond', name: '黑鑽VIP', minUploads: 60, minInvites: 20 }
+];
+const VALID_VIP_KEYS = new Set(VIP_TIERS.map(t => t.key));
+
+const makeInviteCode = (userId) =>
+    crypto.createHash('sha256').update(`mihou_ref_${userId}`).digest('hex').slice(0, 6).toUpperCase();
+
+const computeVipLevel = (u) => {
+    if (u?.manualVipLevel && VALID_VIP_KEYS.has(u.manualVipLevel)) return u.manualVipLevel;
+    const uploads = Number(u?.uploadCount) || 0;
+    const invites = Number(u?.inviteCount) || 0;
+    let level = 'vip';
+    for (const tier of VIP_TIERS) {
+        if (uploads >= tier.minUploads || invites >= tier.minInvites) {
+            level = tier.key;
+        }
+    }
+    return level;
+};
+
 const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
@@ -29,6 +54,11 @@ const sanitizeUser = (u) => ({
     username: u.username,
     avatar: u.avatar || '🐱',
     role: getRole(u),
+    uploadCount: Number(u.uploadCount) || 0,
+    inviteCount: Number(u.inviteCount) || 0,
+    inviteCode: u.inviteCode || makeInviteCode(u.id),
+    manualVipLevel: u.manualVipLevel || '',
+    vipLevel: computeVipLevel(u),
     createdAt: u.createdAt || 0
 });
 
@@ -113,9 +143,9 @@ exports.handler = async (event) => {
     const authedUserId = verifyToken(bearerToken, AUTH_SECRET);
 
     try {
-        // 1. 註冊
+        // 1. 註冊（支援邀請碼自動累計邀請人數）
         if (action === 'register') {
-            const { areaCode, phone, username, avatar, passwordHash } = body;
+            const { areaCode, phone, username, avatar, passwordHash, inviteCode } = body;
             const digits = String(phone || '').replace(/\D/g, '');
             if (!areaCode || !digits || !username || !passwordHash) {
                 return jsonRes(400, { error: 'MISSING_FIELDS' });
@@ -123,6 +153,30 @@ exports.handler = async (event) => {
             const userKey = `user_${String(areaCode).replace('+', '')}_${digits}`;
             const existing = await getUserById(userKey);
             if (existing) return jsonRes(409, { error: 'EXISTS' });
+
+            let invitedBy = '';
+            const cleanRef = String(inviteCode || '').trim().toUpperCase();
+            if (cleanRef) {
+                try {
+                    const rows = await sbAdmin('settings?id=like.user_*&select=*');
+                    const inviterRow = (Array.isArray(rows) ? rows : []).find(r => {
+                        if (!r?.id || !r?.data || r.id === userKey) return false;
+                        const code = String(r.data.inviteCode || makeInviteCode(r.id)).toUpperCase();
+                        return code === cleanRef;
+                    });
+                    if (inviterRow) {
+                        invitedBy = inviterRow.id;
+                        const updatedInviter = {
+                            ...inviterRow.data,
+                            id: inviterRow.id,
+                            inviteCode: inviterRow.data.inviteCode || makeInviteCode(inviterRow.id),
+                            inviteCount: (Number(inviterRow.data.inviteCount) || 0) + 1,
+                            updatedAt: Date.now()
+                        };
+                        await saveUserById(inviterRow.id, updatedInviter);
+                    }
+                } catch {}
+            }
 
             const newUser = {
                 id: userKey,
@@ -133,6 +187,11 @@ exports.handler = async (event) => {
                 avatar: avatar || '🐱',
                 role: getRole({ id: userKey, areaCode, phone: digits }),
                 passwordHash,
+                uploadCount: 0,
+                inviteCount: 0,
+                inviteCode: makeInviteCode(userKey),
+                manualVipLevel: '',
+                invitedBy,
                 createdAt: Date.now()
             };
             await saveUserById(userKey, newUser);
@@ -209,7 +268,8 @@ exports.handler = async (event) => {
             await saveUserById(caller.id, updated);
             return jsonRes(200, { ok: true, user: sanitizeUser(updated) });
         }
-// 6.5. 已登入用戶自行修改登入密碼
+
+        // 6.5. 已登入用戶自行修改登入密碼
         if (action === 'changePassword') {
             const { oldPasswordHash, newPasswordHash } = body;
             if (!oldPasswordHash || !newPasswordHash) {
@@ -226,6 +286,25 @@ exports.handler = async (event) => {
             await saveUserById(caller.id, updated);
             return jsonRes(200, { ok: true });
         }
+
+        // 6.6. 記錄新增商品次數並自動判定 VIP 升級
+        if (action === 'recordUpload') {
+            const prevLevel = computeVipLevel(caller);
+            const updated = {
+                ...caller,
+                uploadCount: (Number(caller.uploadCount) || 0) + 1,
+                inviteCode: caller.inviteCode || makeInviteCode(caller.id),
+                updatedAt: Date.now()
+            };
+            await saveUserById(caller.id, updated);
+            const nextLevel = computeVipLevel(updated);
+            return jsonRes(200, {
+                ok: true,
+                upgraded: nextLevel !== prevLevel,
+                user: sanitizeUser(updated)
+            });
+        }
+
         // 以下操作僅限創始人或管理員
         if (callerRole !== 'founder' && callerRole !== 'admin') {
             return jsonRes(403, { error: 'FORBIDDEN' });
@@ -249,6 +328,18 @@ exports.handler = async (event) => {
             if (!target || getRole(target) === 'founder') return jsonRes(400, { error: 'INVALID_TARGET' });
             const nextRole = getRole(target) === 'admin' ? 'user' : 'admin';
             const updated = { ...target, role: nextRole, updatedAt: Date.now() };
+            await saveUserById(target.id, updated);
+            return jsonRes(200, { ok: true, user: sanitizeUser(updated) });
+        }
+
+        // 8.5. 創始人手動調整 VIP 等級（傳空字串則恢復自動計算）
+        if (action === 'setVipLevel') {
+            if (callerRole !== 'founder') return jsonRes(403, { error: 'FOUNDER_ONLY' });
+            const target = await getUserById(body.targetUserId);
+            if (!target) return jsonRes(400, { error: 'INVALID_TARGET' });
+            const level = String(body.vipLevel || '').trim();
+            if (level && !VALID_VIP_KEYS.has(level)) return jsonRes(400, { error: 'INVALID_VIP_LEVEL' });
+            const updated = { ...target, manualVipLevel: level, updatedAt: Date.now() };
             await saveUserById(target.id, updated);
             return jsonRes(200, { ok: true, user: sanitizeUser(updated) });
         }
