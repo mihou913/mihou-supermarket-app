@@ -209,7 +209,23 @@ exports.handler = async (event) => {
             await saveUserById(caller.id, updated);
             return jsonRes(200, { ok: true, user: sanitizeUser(updated) });
         }
-
+// 6.5. 已登入用戶自行修改登入密碼
+        if (action === 'changePassword') {
+            const { oldPasswordHash, newPasswordHash } = body;
+            if (!oldPasswordHash || !newPasswordHash) {
+                return jsonRes(400, { error: 'MISSING_PASSWORD' });
+            }
+            if (caller.passwordHash !== oldPasswordHash) {
+                return jsonRes(400, { error: 'WRONG_OLD_PWD' });
+            }
+            const updated = {
+                ...caller,
+                passwordHash: newPasswordHash,
+                updatedAt: Date.now()
+            };
+            await saveUserById(caller.id, updated);
+            return jsonRes(200, { ok: true });
+        }
         // 以下操作僅限創始人或管理員
         if (callerRole !== 'founder' && callerRole !== 'admin') {
             return jsonRes(403, { error: 'FORBIDDEN' });
