@@ -179,9 +179,19 @@
         const callBackendApi = async (action, body = {}) => {
             const token = safeStorage.get('mihou_auth_token', '');
             const isHttp = typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol);
+            const host = typeof window !== 'undefined' ? window.location.hostname : '';
             const endpoints = [];
-            if (isHttp) endpoints.push('/.netlify/functions/api');
-            if (!isHttp || !window.location.hostname.includes('mihou-app.netlify.app')) {
+            if (isHttp) {
+                if (host.includes('vercel.app')) {
+                    endpoints.push('/api/api', '/.netlify/functions/api');
+                } else {
+                    endpoints.push('/.netlify/functions/api', '/api/api');
+                }
+            }
+            if (!isHttp || !host.includes('mihou-supermarket-app.vercel.app')) {
+                endpoints.push('https://mihou-supermarket-app.vercel.app/api/api');
+            }
+            if (!isHttp || !host.includes('mihou-app.netlify.app')) {
                 endpoints.push('https://mihou-app.netlify.app/.netlify/functions/api');
             }
             let lastErr = null;
