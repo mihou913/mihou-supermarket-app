@@ -716,6 +716,54 @@
             return { text: `${mm}/${dd}`, isOld: diffDays > 30 };
         };
 
+        const AI_DAILY_LIMIT = 5;
+        const getTodayKey = () => {
+            const d = new Date();
+            return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        };
+        const getAiUsageKey = (user) => `mihou_ai_usage_${user?.id || 'guest'}_${getTodayKey()}`;
+        const getAiUsedCount = (user) => {
+            const n = parseInt(safeStorage.get(getAiUsageKey(user), '0'), 10);
+            return isNaN(n) ? 0 : n;
+        };
+        const getAiRemaining = (user) => {
+            if (getUserRole(user) !== 'user') return Infinity;
+            return Math.max(0, AI_DAILY_LIMIT - getAiUsedCount(user));
+        };
+        const recordAiUsage = (user) => {
+            if (getUserRole(user) !== 'user') return;
+            safeStorage.set(getAiUsageKey(user), String(getAiUsedCount(user) + 1));
+        };
+
+        const appendPriceHistory = (oldPr, newPrice, newTag, now) => {
+            const prevHist = Array.isArray(oldPr?.history) ? oldPr.history : [];
+            const base = prevHist.length > 0
+                ? [...prevHist]
+                : (oldPr?.price ? [{ price: String(oldPr.price), tag: oldPr.tag || '原價', updatedAt: oldPr.updatedAt || now }] : []);
+            const last = base[base.length - 1];
+            if (!last || String(last.price) !== String(newPrice) || (last.tag || '原價') !== (newTag || '原價')) {
+                base.push({ price: String(newPrice), tag: newTag || '原價', updatedAt: now });
+            }
+            return base.slice(-10);
+        };
+
+        const getPriceHistoryStats = (pr) => {
+            const raw = Array.isArray(pr?.history) ? pr.history : [];
+            const records = raw.length > 0
+                ? raw
+                : (pr?.price ? [{ price: String(pr.price), tag: pr.tag || '原價', updatedAt: pr.updatedAt || Date.now() }] : []);
+            const curNum = parseFloat(pr?.price);
+            const past = records.slice(0, -1).map(r => parseFloat(r.price)).filter(n => !isNaN(n) && n > 0);
+            const allNums = records.map(r => parseFloat(r.price)).filter(n => !isNaN(n) && n > 0);
+            const lowest = allNums.length > 0 ? Math.min(...allNums) : null;
+            const highest = allNums.length > 0 ? Math.max(...allNums) : null;
+            const pastLowest = past.length > 0 ? Math.min(...past) : null;
+            const isPromoTag = Boolean(pr?.tag && pr.tag !== '原價');
+            const isRealDeal = !isNaN(curNum) && pastLowest !== null && curNum < pastLowest;
+            const isFakePromo = !isNaN(curNum) && pastLowest !== null && isPromoTag && curNum > pastLowest;
+            return { records, lowest, highest, pastLowest, isRealDeal, isFakePromo, hasMore: records.length >= 2 };
+        };
+
         const getHealthMeta = (score, t) => {
             const n = parseInt(score, 10);
             if (isNaN(n)) return null;
@@ -796,6 +844,8 @@
             const [favorites, setFavorites] = useState(() => safeStorage.getJson('mihou_favorites_local', []));
             const [bookmarks, setBookmarks] = useState(() => safeStorage.getJson('mihou_bookmarks_local', []));
             const [cartMap, setCartMap] = useState(() => safeStorage.getJson('mihou_cart_local', {}));
+            const [totalSavedMap, setTotalSavedMap] = useState(() => safeStorage.getJson('mihou_total_saved_by_user', {}));
+            const [cartPosterUrl, setCartPosterUrl] = useState('');
 
             // 雲端同步資料狀態
             const [cloudConnected, setCloudConnected] = useState(false);
@@ -813,6 +863,7 @@
             const [showSearch, setShowSearch] = useState(false);
             const [searchQuery, setSearchQuery] = useState('');
             const [showCart, setShowCart] = useState(false);
+            const [showCartShareMenu, setShowCartShareMenu] = useState(false);
             const [previewImage, setPreviewImage] = useState(null);
             const [openActionMenuId, setOpenActionMenuId] = useState(null);
             const [openDeleteMenuId, setOpenDeleteMenuId] = useState(null);
@@ -827,11 +878,19 @@
 
             const [editingItem, setEditingItem] = useState(null);
             const [priceModal, setPriceModal] = useState(null);
+            const [lastUsedStore, setLastUsedStore] = useState(() => safeStorage.get('mihou_last_store', ''));
+            const [showReceiptModal, setShowReceiptModal] = useState(false);
+            const [receiptLoading, setReceiptLoading] = useState(false);
+            const [receiptError, setReceiptError] = useState('');
+            const [receiptStore, setReceiptStore] = useState('');
+            const [receiptItems, setReceiptItems] = useState([]);
+            const [receiptImporting, setReceiptImporting] = useState(false);
             const [priceForm, setPriceForm] = useState({ store: '', price: '', amount: '', unit: 'ml', tag: '原價' });
             const [priceScanLoading, setPriceScanLoading] = useState(false);
             const [priceScanError, setPriceScanError] = useState('');
 
             const [healthModal, setHealthModal] = useState(null);
+            const [priceHistoryModal, setPriceHistoryModal] = useState(null);
             const [healthLoading, setHealthLoading] = useState(false);
             const [healthError, setHealthError] = useState('');
             const [deviceId] = useState(() => getDeviceId());
@@ -978,6 +1037,46 @@
                 safeStorage.setJson('mihou_cart_local', cartMap);
             }, [cartMap]);
 
+            useEffect(() => {
+                safeStorage.setJson('mihou_total_saved_by_user', totalSavedMap);
+            }, [totalSavedMap]);
+
+            const currentUserSaved = useMemo(() => {
+                const uid = currentUser?.id || 'guest';
+                const val = Number(totalSavedMap[uid] || 0);
+                return Number((isNaN(val) ? 0 : Math.max(0, val)).toFixed(2));
+            }, [totalSavedMap, currentUser?.id]);
+
+            const adjustUserTotalSaved = (delta) => {
+                if (!delta) return;
+                const uid = currentUser?.id || 'guest';
+                setTotalSavedMap(prev => {
+                    const cur = Number(prev[uid] || 0);
+                    const next = Math.max(0, Number((cur + delta).toFixed(2)));
+                    return { ...prev, [uid]: next };
+                });
+            };
+
+            const getItemPriceSpread = (item) => {
+                if (!item) return 0;
+                const itemSpec = extractSpec(item, item.name);
+                const enriched = (Array.isArray(item.prices) ? item.prices : [])
+                    .map(pr => {
+                        const prSpec = extractSpec(pr, '');
+                        const unitInfo = calcUnitPrice(pr.price, prSpec.amount || itemSpec.amount, prSpec.unit || itemSpec.unit, item.name);
+                        const numPrice = parseFloat(pr.price);
+                        return { ...pr, numPrice: isNaN(numPrice) ? Infinity : numPrice, sortKey: unitInfo.sortKey };
+                    })
+                    .filter(p => isFinite(p.numPrice))
+                    .sort((a, b) => a.sortKey - b.sortKey || a.numPrice - b.numPrice);
+                const best = enriched[0] || null;
+                const worst = enriched.length > 1 ? enriched[enriched.length - 1] : null;
+                if (best && worst && worst.numPrice > best.numPrice) {
+                    return Number((worst.numPrice - best.numPrice).toFixed(2));
+                }
+                return 0;
+            };
+
             // 本機獨立操作：常買、收藏、購物車
             const toggleFavorite = (itemId, itemName = '') => {
                 setFavorites(prev => {
@@ -1010,26 +1109,60 @@
             };
 
             const updateCartQty = (itemId, delta) => {
-                setCartMap(prev => {
-                    const entry = prev[itemId];
-                    if (!entry) return prev;
-                    const nextQty = (entry.qty || 1) + delta;
-                    const next = { ...prev };
-                    if (nextQty <= 0) {
-                        delete next[itemId];
-                    } else {
-                        next[itemId] = { ...entry, qty: nextQty };
+                const entry = cartMap[itemId];
+                if (!entry) return;
+                const nextQty = (entry.qty || 1) + delta;
+                if (nextQty <= 0) {
+                    if (entry.checked && Number(entry.countedSave || 0) > 0) {
+                        adjustUserTotalSaved(-Number(entry.countedSave));
                     }
-                    return next;
-                });
+                    setCartMap(prev => {
+                        const next = { ...prev };
+                        delete next[itemId];
+                        return next;
+                    });
+                    return;
+                }
+                if (entry.checked) {
+                    const itemObj = items.find(i => i.id === itemId);
+                    const newSave = Number((getItemPriceSpread(itemObj) * nextQty).toFixed(2));
+                    const diff = Number((newSave - Number(entry.countedSave || 0)).toFixed(2));
+                    if (diff !== 0) adjustUserTotalSaved(diff);
+                    setCartMap(prev => ({
+                        ...prev,
+                        [itemId]: { ...prev[itemId], qty: nextQty, countedSave: newSave }
+                    }));
+                } else {
+                    setCartMap(prev => ({
+                        ...prev,
+                        [itemId]: { ...prev[itemId], qty: nextQty }
+                    }));
+                }
             };
 
             const toggleCartChecked = (itemId) => {
-                setCartMap(prev => {
-                    const entry = prev[itemId];
-                    if (!entry) return prev;
-                    return { ...prev, [itemId]: { ...entry, checked: !entry.checked } };
-                });
+                const entry = cartMap[itemId];
+                if (!entry) return;
+                const willCheck = !entry.checked;
+                if (willCheck) {
+                    const itemObj = items.find(i => i.id === itemId);
+                    const saveAmt = Number((getItemPriceSpread(itemObj) * (entry.qty || 1)).toFixed(2));
+                    setCartMap(prev => ({
+                        ...prev,
+                        [itemId]: { ...prev[itemId], checked: true, countedSave: saveAmt }
+                    }));
+                    if (saveAmt > 0) {
+                        adjustUserTotalSaved(saveAmt);
+                        showToast(`💰 已買！本次省下 $${saveAmt}，已計入累計省錢`);
+                    }
+                } else {
+                    const prevSaved = Number(entry.countedSave || 0);
+                    setCartMap(prev => ({
+                        ...prev,
+                        [itemId]: { ...prev[itemId], checked: false, countedSave: 0 }
+                    }));
+                    if (prevSaved > 0) adjustUserTotalSaved(-prevSaved);
+                }
             };
 
             const clearCheckedCart = () => {
@@ -1052,6 +1185,342 @@
                     return next;
                 });
                 showToast('🛒 已清空本區購物車');
+            };
+
+            const buildCartShareText = () => {
+                const lines = [`🛒 ${t.appTitle}・${t.regions[activeRegion]}購物清單`];
+                cartSummary.storeNames.forEach(storeName => {
+                    lines.push(`\n🏪 ${storeName}`);
+                    cartSummary.groups[storeName].forEach(({ item, entry, best }) => {
+                        const mark = entry.checked ? '✅' : '▫️';
+                        const priceStr = best ? `$${best.price}` : '未記價';
+                        lines.push(`${mark} ${item.name} × ${entry.qty}（${priceStr}）`);
+                    });
+                });
+                lines.push(`\n預計總花費：$${cartSummary.totalPrice}`);
+                if (cartSummary.totalSave > 0) lines.push(`最多可省：$${cartSummary.totalSave}`);
+                return lines.join('\n');
+            };
+
+            const handleCopyCartShare = async () => {
+                const text = buildCartShareText();
+                try {
+                    await navigator.clipboard.writeText(text);
+                    showToast('📋 已複製清單，可直接貼到微信 / WhatsApp！');
+                } catch {
+                    window.prompt('請複製以下購物清單分享給親友：', text);
+                }
+            };
+
+            const handleShareCartWhatsApp = () => {
+                const text = buildCartShareText();
+                window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+            };
+
+            const generateCartPoster = () => {
+                if (cartSummary.itemCount === 0) return;
+                const palette = THEMES[themeKey] || THEMES.emerald;
+                const W = 420;
+                const PAD = 20;
+                const CARD_X = PAD;
+                const CARD_W = W - PAD * 2;
+                const HERO_H = 128;
+                const KPI_H = 96;
+                const TICKET_GAP = 28;
+                const FOOTER_H = 66;
+
+                let groupsH = 0;
+                cartSummary.storeNames.forEach(storeName => {
+                    const list = cartSummary.groups[storeName] || [];
+                    groupsH += 44 + list.length * 56 + 16;
+                });
+
+                const H = PAD + HERO_H + KPI_H + TICKET_GAP + groupsH + FOOTER_H + PAD;
+                const DPR = 2;
+                const canvas = document.createElement('canvas');
+                canvas.width = W * DPR;
+                canvas.height = H * DPR;
+                const ctx = canvas.getContext('2d');
+                ctx.scale(DPR, DPR);
+
+                const FONT = '-apple-system, BlinkMacSystemFont, "PingFang TC", "PingFang SC", "Microsoft JhengHei", sans-serif';
+                const drawRoundRect = (x, y, w, h, r) => {
+                    const rr = Math.min(r, w / 2, h / 2);
+                    ctx.beginPath();
+                    ctx.moveTo(x + rr, y);
+                    ctx.arcTo(x + w, y, x + w, y + h, rr);
+                    ctx.arcTo(x + w, y + h, x, y + h, rr);
+                    ctx.arcTo(x, y + h, x, y, rr);
+                    ctx.arcTo(x, y, x + w, y, rr);
+                    ctx.closePath();
+                };
+                const fitText = (str, maxW) => {
+                    let s = String(str || '');
+                    if (ctx.measureText(s).width <= maxW) return s;
+                    while (s.length > 1 && ctx.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+                    return s + '…';
+                };
+
+                // 背景底色
+                ctx.fillStyle = '#eef2f1';
+                ctx.fillRect(0, 0, W, H);
+
+                // 主卡片（帶柔和陰影）
+                ctx.save();
+                ctx.shadowColor = 'rgba(15, 23, 42, 0.10)';
+                ctx.shadowBlur = 22;
+                ctx.shadowOffsetY = 8;
+                drawRoundRect(CARD_X, PAD, CARD_W, H - PAD * 2, 26);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.restore();
+
+                // 頂部漸層 Hero Banner
+                ctx.save();
+                drawRoundRect(CARD_X, PAD, CARD_W, H - PAD * 2, 26);
+                ctx.clip();
+
+                const grad = ctx.createLinearGradient(CARD_X, PAD, CARD_X + CARD_W, PAD + HERO_H);
+                grad.addColorStop(0, palette[600]);
+                grad.addColorStop(1, palette[800]);
+                ctx.fillStyle = grad;
+                ctx.fillRect(CARD_X, PAD, CARD_W, HERO_H);
+
+                // 裝飾柔光圓形
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+                ctx.beginPath();
+                ctx.arc(CARD_X + CARD_W - 22, PAD + 18, 66, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(CARD_X + 34, PAD + HERO_H + 8, 48, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 標題與日期
+                const now = new Date();
+                const dateStr = `${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, '0')}/${String(now.getDate()).padStart(2, '0')}`;
+                const regionLabel = t.regions[activeRegion] || activeRegion;
+
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+                drawRoundRect(CARD_X + 20, PAD + 18, 92, 22, 11);
+                ctx.fill();
+                ctx.fillStyle = '#ffffff';
+                ctx.font = `700 11px ${FONT}`;
+                ctx.textAlign = 'center';
+                ctx.fillText(`📍 ${regionLabel}`, CARD_X + 66, PAD + 33);
+
+                ctx.textAlign = 'right';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+                ctx.font = `600 11px ${FONT}`;
+                ctx.fillText(dateStr, CARD_X + CARD_W - 20, PAD + 33);
+
+                ctx.textAlign = 'left';
+                ctx.fillStyle = '#ffffff';
+                ctx.font = `900 22px ${FONT}`;
+                ctx.fillText('🛒 超市省錢採購清單', CARD_X + 20, PAD + 74);
+
+                const ownerName = currentUser?.username ? `${currentUser.username} 的比價清單 · ` : '';
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+                ctx.font = `600 12px ${FONT}`;
+                ctx.fillText(
+                    fitText(`${ownerName}共 ${cartSummary.storeNames.length} 間超市 · ${cartSummary.totalCount} 件商品`, CARD_W - 40),
+                    CARD_X + 20,
+                    PAD + 100
+                );
+
+                // 總花費 & 最多可省 KPI 雙卡
+                const kpiY = PAD + HERO_H + 16;
+                const kpiW = (CARD_W - 40 - 12) / 2;
+                const kpiH = 68;
+
+                drawRoundRect(CARD_X + 20, kpiY, kpiW, kpiH, 16);
+                ctx.fillStyle = palette[50];
+                ctx.fill();
+                ctx.strokeStyle = palette[200];
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = palette[700];
+                ctx.font = `700 11px ${FONT}`;
+                ctx.textAlign = 'left';
+                ctx.fillText('預計總花費', CARD_X + 34, kpiY + 23);
+                ctx.fillStyle = palette[900];
+                ctx.font = `900 23px ${FONT}`;
+                ctx.fillText(`$ ${cartSummary.totalPrice}`, CARD_X + 34, kpiY + 53);
+
+                const kpi2X = CARD_X + 20 + kpiW + 12;
+                drawRoundRect(kpi2X, kpiY, kpiW, kpiH, 16);
+                ctx.fillStyle = '#fffbeb';
+                ctx.fill();
+                ctx.strokeStyle = '#fde68a';
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.fillStyle = '#b45309';
+                ctx.font = `700 11px ${FONT}`;
+                ctx.fillText('💰 本次最多可省', kpi2X + 14, kpiY + 23);
+                ctx.fillStyle = '#92400e';
+                ctx.font = `900 23px ${FONT}`;
+                ctx.fillText(`$ ${cartSummary.totalSave}`, kpi2X + 14, kpiY + 53);
+
+                // 票券虛線分隔 + 左右缺口
+                const divY = PAD + HERO_H + KPI_H + 10;
+                ctx.save();
+                ctx.setLineDash([5, 5]);
+                ctx.strokeStyle = '#e2e8f0';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.moveTo(CARD_X + 18, divY);
+                ctx.lineTo(CARD_X + CARD_W - 18, divY);
+                ctx.stroke();
+                ctx.restore();
+
+                ctx.fillStyle = '#eef2f1';
+                ctx.beginPath();
+                ctx.arc(CARD_X, divY, 10, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(CARD_X + CARD_W, divY, 10, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 按最平價超市分組繪製商品
+                let curY = divY + 20;
+                cartSummary.storeNames.forEach(storeName => {
+                    const list = cartSummary.groups[storeName] || [];
+                    const boxH = 40 + list.length * 56;
+
+                    drawRoundRect(CARD_X + 18, curY, CARD_W - 36, boxH, 16);
+                    ctx.fillStyle = '#f8fafc';
+                    ctx.fill();
+                    ctx.strokeStyle = '#e5e7eb';
+                    ctx.lineWidth = 1;
+                    ctx.stroke();
+
+                    // 超市標題列
+                    ctx.fillStyle = palette[700];
+                    ctx.font = `900 13px ${FONT}`;
+                    ctx.textAlign = 'left';
+                    ctx.fillText(fitText(`🏪 ${storeName}`, CARD_W - 110), CARD_X + 32, curY + 25);
+
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = `700 11px ${FONT}`;
+                    ctx.textAlign = 'right';
+                    ctx.fillText(`${list.length} 項`, CARD_X + CARD_W - 32, curY + 25);
+
+                    list.forEach(({ item, entry, best }, idx) => {
+                        const rowY = curY + 40 + idx * 56;
+                        if (idx > 0) {
+                            ctx.strokeStyle = '#edf2f7';
+                            ctx.lineWidth = 1;
+                            ctx.beginPath();
+                            ctx.moveTo(CARD_X + 32, rowY);
+                            ctx.lineTo(CARD_X + CARD_W - 32, rowY);
+                            ctx.stroke();
+                        }
+
+                        // 勾選框
+                        const cbX = CARD_X + 32;
+                        const cbY = rowY + 18;
+                        drawRoundRect(cbX, cbY, 18, 18, 5);
+                        if (entry.checked) {
+                            ctx.fillStyle = palette[600];
+                            ctx.fill();
+                            ctx.fillStyle = '#ffffff';
+                            ctx.font = `900 12px ${FONT}`;
+                            ctx.textAlign = 'center';
+                            ctx.fillText('✓', cbX + 9, cbY + 13);
+                        } else {
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fill();
+                            ctx.strokeStyle = '#cbd5e1';
+                            ctx.lineWidth = 1.5;
+                            ctx.stroke();
+                        }
+
+                        // 品名
+                        ctx.textAlign = 'left';
+                        ctx.fillStyle = entry.checked ? '#94a3b8' : '#1e293b';
+                        ctx.font = `800 13px ${FONT}`;
+                        const nameTxt = fitText(item.name, CARD_W - 175);
+                        ctx.fillText(nameTxt, cbX + 26, rowY + 24);
+                        if (entry.checked) {
+                            const tw = ctx.measureText(nameTxt).width;
+                            ctx.strokeStyle = '#94a3b8';
+                            ctx.lineWidth = 1.2;
+                            ctx.beginPath();
+                            ctx.moveTo(cbX + 26, rowY + 20);
+                            ctx.lineTo(cbX + 26 + tw, rowY + 20);
+                            ctx.stroke();
+                        }
+
+                        // 副標題（單價 + 單品可省）
+                        const unitSpread = getItemPriceSpread(item);
+                        const itemSave = Number((unitSpread * (entry.qty || 1)).toFixed(2));
+                        const subParts = [];
+                        if (best?.unitDisplay) subParts.push(best.unitDisplay);
+                        if (itemSave > 0) subParts.push(`省 $${itemSave}`);
+                        ctx.fillStyle = itemSave > 0 ? '#059669' : '#94a3b8';
+                        ctx.font = `600 10.5px ${FONT}`;
+                        ctx.fillText(fitText(subParts.join(' · ') || '最平價推薦', CARD_W - 175), cbX + 26, rowY + 42);
+
+                        // 右側價錢與數量
+                        ctx.textAlign = 'right';
+                        ctx.fillStyle = entry.checked ? '#94a3b8' : palette[700];
+                        ctx.font = `900 14px ${FONT}`;
+                        ctx.fillText(best ? `$ ${best.price}` : '未記價', CARD_X + CARD_W - 32, rowY + 24);
+
+                        ctx.fillStyle = '#64748b';
+                        ctx.font = `700 11px ${FONT}`;
+                        ctx.fillText(`× ${entry.qty}`, CARD_X + CARD_W - 32, rowY + 42);
+                    });
+
+                    curY += boxH + 14;
+                });
+
+                // 底部品牌浮水印
+                ctx.textAlign = 'center';
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = `700 11px ${FONT}`;
+                ctx.fillText(`🐾 ${t.appTitle} · 按最平價超市自動分組`, W / 2, H - PAD - 32);
+                if (currentUser?.inviteCode) {
+                    ctx.fillStyle = palette[600];
+                    ctx.font = `700 10.5px ${FONT}`;
+                    ctx.fillText(`專屬邀請碼：${currentUser.inviteCode}`, W / 2, H - PAD - 14);
+                }
+
+                ctx.restore();
+                setCartPosterUrl(canvas.toDataURL('image/png'));
+            };
+
+            const handleDownloadCartPoster = () => {
+                if (!cartPosterUrl) return;
+                const d = new Date();
+                const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+                const a = document.createElement('a');
+                a.href = cartPosterUrl;
+                a.download = `購物省錢喵_採購清單_${stamp}.png`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                showToast('💾 清單長圖已開始下載！');
+            };
+
+            const handleNativeSharePoster = async () => {
+                if (!cartPosterUrl) return;
+                try {
+                    const res = await fetch(cartPosterUrl);
+                    const blob = await res.blob();
+                    const file = new File([blob], 'shopping_list.png', { type: 'image/png' });
+                    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                        await navigator.share({
+                            title: `${t.appTitle}・採購清單`,
+                            files: [file]
+                        });
+                        return;
+                    }
+                } catch (err) {
+                    if (err?.name === 'AbortError') return;
+                }
+                handleDownloadCartPoster();
             };
 
             // 從 Supabase 雲端載入設定與商品
@@ -1165,6 +1634,9 @@
             // 5. Gemini AI 呼叫（優先走 Netlify/Vercel 美國中轉，內地免 VPN）
             // ==========================================
             const callGeminiApi = async (promptText, base64Images = []) => {
+                if (getUserRole(currentUser) === 'user' && getAiRemaining(currentUser) <= 0) {
+                    throw new Error(`今日 AI 掃描／健康分析已達上限（${AI_DAILY_LIMIT} 次／天），明天自動重置！手動填寫商品資料上傳不限次數。`);
+                }
                 const parts = [{ text: promptText }];
                 base64Images.forEach(img => {
                     const m = String(img).match(/^data:(image\/[a-zA-Z+]+);base64,(.+)$/);
@@ -1202,7 +1674,9 @@
                         if (res.ok && data && !data.error) {
                             const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
                             const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-                            return JSON.parse(cleaned);
+                            const parsed = JSON.parse(cleaned);
+                            recordAiUsage(currentUser);
+                            return parsed;
                         }
                         if (data?.error?.message) {
                             lastError = data.error.message;
@@ -1226,7 +1700,9 @@
                     }
                     const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
                     const cleaned = raw.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-                    return JSON.parse(cleaned);
+                    const parsed = JSON.parse(cleaned);
+                    recordAiUsage(currentUser);
+                    return parsed;
                 }
 
                 throw new Error(lastError || '請先在設定中填寫 Gemini API Key，或確認伺服器中轉已啟用');
@@ -1384,6 +1860,178 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 }
             };
 
+            // 拍收銀小票（1 張圖批量辨識多件商品，只扣 1 次 AI）
+            const runReceiptScan = async (file) => {
+                if (!file) return;
+                setReceiptLoading(true);
+                setReceiptError('');
+                try {
+                    const img = await compressImage(file, 1080, 0.82);
+                    const catNames = categoryList.map(c => c.name).join('、');
+                    const smNames = (supermarketsMap[activeRegion] || []).join('、');
+                    const langName = lang === 'zh-Hans' ? '简体中文' : '繁體中文';
+                    const prompt = `你是一個超市比價助手。請辨識這張超市收銀小票（收據）中的所有商品與單價，略過膠袋費、找零、總計、折扣小計行，只回傳純 JSON 物件（文字請用${langName}）：
+{
+  "store": "超市名稱（優先對應：${smNames}，若無對應則填小票上的店名，無法辨識則留空）",
+  "items": [
+    {
+      "name": "商品名稱（將簡寫整理成易讀名稱）",
+      "price": "單件實付價格數字（例如 12.5）",
+      "amount": "若品名含容量重量則填數字（如 500），否則留空字串",
+      "unit": "從 ${UNITS.join('、')} 選一，無法判斷則留空字串",
+      "category": "從 ${catNames} 選最適合的一個",
+      "tag": "原價 或 特價"
+    }
+  ]
+}`;
+                    const result = await callGeminiApi(prompt, [img]);
+                    const detectedStore = (result.store || '').trim();
+                    const stores = supermarketsMap[activeRegion] || [];
+                    if (detectedStore && stores.includes(detectedStore)) {
+                        setReceiptStore(detectedStore);
+                    } else if (detectedStore && !receiptStore) {
+                        setReceiptStore(detectedStore);
+                    }
+                    const parsedItems = (Array.isArray(result.items) ? result.items : [])
+                        .filter(it => it && String(it.name || '').trim())
+                        .map((it, idx) => ({
+                            id: `rc-${Date.now()}-${idx}`,
+                            checked: true,
+                            name: String(it.name || '').trim(),
+                            price: it.price !== undefined && it.price !== null ? String(it.price).replace(/[^0-9.]/g, '') : '',
+                            amount: it.amount ? String(it.amount).replace(/[^0-9.]/g, '') : '',
+                            unit: UNITS.includes(it.unit) ? it.unit : '個',
+                            category: categoryList.some(c => c.name === it.category) ? it.category : (categoryList[0]?.name || '飲料'),
+                            tag: TAGS.includes(it.tag) ? it.tag : '原價'
+                        }));
+                    if (parsedItems.length === 0) {
+                        setReceiptError('未能從小票辨識出商品，請確認字跡清晰並重拍。');
+                    } else {
+                        setReceiptItems(parsedItems);
+                        showToast(`🧾 已辨識出 ${parsedItems.length} 件商品！`);
+                    }
+                } catch (err) {
+                    setReceiptError(`辨識失敗：${err.message}`);
+                } finally {
+                    setReceiptLoading(false);
+                }
+            };
+
+            const handleImportReceiptItems = async () => {
+                const selected = receiptItems.filter(r => r.checked && r.name.trim() && r.price);
+                if (selected.length === 0) {
+                    showToast('請至少勾選 1 件有填價錢的商品');
+                    return;
+                }
+                const targetStore = (receiptStore || '').trim();
+                if (!targetStore) {
+                    showToast('請先選擇這張小票的超市');
+                    return;
+                }
+                setReceiptImporting(true);
+                try {
+                    setLastUsedStore(targetStore);
+                    safeStorage.set('mihou_last_store', targetStore);
+                    const now = Date.now();
+                    const workingMap = new Map();
+                    items.forEach(it => {
+                        if ((it.region || '澳門') === activeRegion) {
+                            workingMap.set((it.name || '').trim().toLowerCase(), it);
+                        }
+                    });
+
+                    let addedCount = 0;
+                    let updatedCount = 0;
+                    for (let i = 0; i < selected.length; i++) {
+                        const row = selected[i];
+                        const key = row.name.trim().toLowerCase();
+                        const existing = workingMap.get(key);
+                        const ts = now + i;
+                        if (existing) {
+                            const prevPrices = Array.isArray(existing.prices) ? existing.prices : [];
+                            const matchIdx = prevPrices.findIndex(p => p.store === targetStore);
+                            let nextPrices;
+                            if (matchIdx >= 0) {
+                                nextPrices = prevPrices.map((p, idx) =>
+                                    idx === matchIdx
+                                        ? {
+                                            ...p,
+                                            price: row.price,
+                                            tag: row.tag || '原價',
+                                            history: appendPriceHistory(p, row.price, row.tag || '原價', ts),
+                                            updatedAt: ts
+                                        }
+                                        : p
+                                );
+                            } else {
+                                nextPrices = [
+                                    ...prevPrices,
+                                    {
+                                        id: `p-${ts}`,
+                                        store: targetStore,
+                                        price: row.price,
+                                        amount: row.amount || existing.amount || '',
+                                        unit: row.unit || existing.unit || '個',
+                                        tag: row.tag || '原價',
+                                        history: [{ price: String(row.price), tag: row.tag || '原價', updatedAt: ts }],
+                                        updatedAt: ts
+                                    }
+                                ];
+                            }
+                            const updatedObj = { ...existing, prices: nextPrices, updatedAt: ts };
+                            workingMap.set(key, updatedObj);
+                            await saveItemToDb(updatedObj);
+                            updatedCount++;
+                        } else {
+                            const newObj = {
+                                id: `item-${ts}-${Math.random().toString(36).slice(2, 6)}`,
+                                name: row.name.trim(),
+                                barcode: '',
+                                category: row.category || (categoryList[0]?.name || '飲料'),
+                                amount: row.amount || '',
+                                unit: row.unit || '個',
+                                imageUrl: '',
+                                healthScore: '',
+                                healthSummary: '',
+                                region: activeRegion,
+                                prices: [{
+                                    id: `p-${ts}`,
+                                    store: targetStore,
+                                    price: row.price,
+                                    amount: row.amount || '',
+                                    unit: row.unit || '個',
+                                    tag: row.tag || '原價',
+                                    history: [{ price: String(row.price), tag: row.tag || '原價', updatedAt: ts }],
+                                    updatedAt: ts
+                                }],
+                                updatedAt: ts
+                            };
+                            workingMap.set(key, newObj);
+                            await saveItemToDb(newObj);
+                            addedCount++;
+                        }
+                    }
+
+                    if (addedCount > 0) {
+                        try {
+                            const upRes = await callBackendApi('recordUpload', {});
+                            if (upRes?.user) {
+                                setCurrentUser(upRes.user);
+                                safeStorage.setJson('mihou_current_user', upRes.user);
+                            }
+                        } catch {}
+                    }
+
+                    setShowReceiptModal(false);
+                    setReceiptItems([]);
+                    showToast(`🎉 批量匯入完成！新增 ${addedCount} 件、更新 ${updatedCount} 件`);
+                } catch (err) {
+                    setReceiptError(`匯入失敗：${err.message}`);
+                } finally {
+                    setReceiptImporting(false);
+                }
+            };
+
             // ==========================================
             // 6. 篩選、購物車彙總、重複檢查與業務操作
             // ==========================================
@@ -1513,6 +2161,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 const now = Date.now();
                 const prices = [];
                 if (newItemForm.store && newItemForm.price) {
+                    setLastUsedStore(newItemForm.store);
+                    safeStorage.set('mihou_last_store', newItemForm.store);
                     prices.push({
                         id: `p-${now}`,
                         store: newItemForm.store,
@@ -1520,6 +2170,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                         amount: newItemForm.amount,
                         unit: newItemForm.unit,
                         tag: newItemForm.tag || '原價',
+                        history: [{ price: String(newItemForm.price), tag: newItemForm.tag || '原價', updatedAt: now }],
                         updatedAt: now
                     });
                 }
@@ -1591,15 +2242,35 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 if (editPriceId) {
                     nextPrices = prevPrices.map(p =>
                         p.id === editPriceId
-                            ? { ...p, store: priceForm.store, price: priceForm.price, amount: priceForm.amount, unit: priceForm.unit, tag: priceForm.tag, updatedAt: now }
+                            ? {
+                                ...p,
+                                store: priceForm.store,
+                                price: priceForm.price,
+                                amount: priceForm.amount,
+                                unit: priceForm.unit,
+                                tag: priceForm.tag,
+                                history: appendPriceHistory(p, priceForm.price, priceForm.tag, now),
+                                updatedAt: now
+                            }
                             : p
                     );
                 } else {
                     nextPrices = [
                         ...prevPrices,
-                        { id: `p-${now}`, store: priceForm.store, price: priceForm.price, amount: priceForm.amount, unit: priceForm.unit, tag: priceForm.tag, updatedAt: now }
+                        {
+                            id: `p-${now}`,
+                            store: priceForm.store,
+                            price: priceForm.price,
+                            amount: priceForm.amount,
+                            unit: priceForm.unit,
+                            tag: priceForm.tag,
+                            history: [{ price: String(priceForm.price), tag: priceForm.tag || '原價', updatedAt: now }],
+                            updatedAt: now
+                        }
                     ];
                 }
+                setLastUsedStore(priceForm.store);
+                safeStorage.set('mihou_last_store', priceForm.store);
                 await saveItemToDb({ ...item, prices: nextPrices, updatedAt: now });
                 setPriceModal(null);
                 showToast('✅ 報價已更新！');
@@ -1828,19 +2499,31 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     return;
                 }
 
-                // 預設 lookup 模式：先查自己雲端資料庫
+                // 預設 lookup 模式：先查自己雲端資料庫，命中直接跳「2 秒極速報價」彈窗
                 const found = items.find(
                     i => (i.region || '澳門') === activeRegion && (i.barcode || '').trim() === code
                 );
                 if (found) {
                     setScannerMode(null);
-                    setShowSearch(true);
-                    setSearchQuery(code);
-                    showToast(`✅ 找到已建檔商品：${found.name}`);
+                    const foundSpec = extractSpec(found, found.name);
+                    const preferredStore = currentStores.includes(lastUsedStore) ? lastUsedStore : (currentStores[0] || '');
+                    const existingPrice = preferredStore
+                        ? (Array.isArray(found.prices) ? found.prices : []).find(p => p.store === preferredStore)
+                        : null;
+                    setPriceScanError('');
+                    setPriceForm({
+                        store: preferredStore,
+                        price: '',
+                        amount: existingPrice?.amount || foundSpec.amount || '',
+                        unit: existingPrice?.unit || foundSpec.unit || 'ml',
+                        tag: '原價'
+                    });
+                    setPriceModal({ item: found, editPriceId: existingPrice ? existingPrice.id : null });
+                    showToast(`⚡ 極速報價：${found.name}（輸入價錢即可更新）`);
                     return;
                 }
 
-                // 找不到則查公開資料庫並開啟新增商品表單
+                // 找不到則查公開資料庫並開啟新增商品表單（自動帶入條碼與上次超市）
                 setBarcodeFetching(true);
                 const info = await lookupOpenFoodFacts(code);
                 setBarcodeFetching(false);
@@ -1856,7 +2539,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     tag: '原價',
                     amount: info?.amount || '',
                     unit: info?.unit || 'ml',
-                    store: '',
+                    store: currentStores.includes(lastUsedStore) ? lastUsedStore : '',
                     price: '',
                     imageUrl: info?.imageUrl || '',
                     healthScore: '',
@@ -1865,8 +2548,8 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                 setScanImages([]);
                 setScanError('');
                 setShowAddItem(true);
-                showToast(info?.name ? '✨ 已從條碼資料庫帶入資訊！' : `📦 新條碼 ${code}，可拍照或手動建檔`);
-            }, [scannerMode, stopBarcodeScanner, items, activeRegion, activeCategory, categoryList, newItemForm.name, showToast]);
+                showToast(info?.name ? '✨ 已帶入條碼資料，填上價錢即可建檔！' : `📦 新條碼 ${code}，建檔後下次即可 2 秒報價`);
+            }, [scannerMode, stopBarcodeScanner, items, activeRegion, activeCategory, categoryList, newItemForm.name, showToast, lastUsedStore, currentStores]);
 
             useEffect(() => {
                 if (!scannerMode) {
@@ -2549,7 +3232,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             name: '',
                                             barcode: '',
                                             category: defaultCat,
-                                            tag: '原價', amount: '', unit: 'ml', store: '', price: '', imageUrl: '', healthScore: '', healthSummary: ''
+                                            tag: '原價', amount: '', unit: 'ml', store: currentStores.includes(lastUsedStore) ? lastUsedStore : '', price: '', imageUrl: '', healthScore: '', healthSummary: ''
                                         });
                                         setScanImages([]);
                                         setScanError('');
@@ -2933,6 +3616,7 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                         const isCheapest = idx === 0 && isFinite(pr.numPrice);
                                                         const isMostExp = enrichedPrices.length > 1 && idx === enrichedPrices.length - 1 && pr.numPrice > enrichedPrices[0].numPrice;
                                                         const dateBadge = formatDateBadge(pr.updatedAt || pr.date, t);
+                                                        const histStats = getPriceHistoryStats(pr);
 
                                                         return (
                                                             <div
@@ -2979,6 +3663,25 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                                                 </span>
                                                                             )}
                                                                         </span>
+                                                                        {histStats.isRealDeal && (
+                                                                            <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                                                                                📉 真特價・歷史新低
+                                                                            </span>
+                                                                        )}
+                                                                        {histStats.isFakePromo && (
+                                                                            <span className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-orange-100 text-orange-800">
+                                                                                ⚠️ 假促銷・曾低至 ${histStats.pastLowest}
+                                                                            </span>
+                                                                        )}
+                                                                        {histStats.hasMore && (
+                                                                            <button
+                                                                                type="button"
+                                                                                onClick={() => setPriceHistoryModal({ itemName: item.name, pr, stats: histStats })}
+                                                                                className="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100"
+                                                                            >
+                                                                                📈 歷史價格({histStats.records.length})
+                                                                            </button>
+                                                                        )}
                                                                     </div>
                                                                 </div>
 
@@ -3065,15 +3768,74 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                     {/* ========================================== */}
                     {showCart && (
                         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[105] flex items-end sm:items-center justify-center p-3">
-                            <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-4">
-                                <div className="flex justify-between items-center shrink-0">
-                                    <div>
-                                        <h3 className="text-lg font-black text-gray-800">🛒 {t.cartTitle}（{t.regions[activeRegion]}）</h3>
+                            <div
+                                onClick={() => showCartShareMenu && setShowCartShareMenu(false)}
+                                className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[88dvh] flex flex-col space-y-4"
+                            >
+                                <div className="flex justify-between items-center shrink-0 gap-2">
+                                    <div className="min-w-0">
+                                        <h3 className="text-lg font-black text-gray-800 truncate">🛒 {t.cartTitle}（{t.regions[activeRegion]}）</h3>
                                         <p className="text-[11px] font-bold text-gray-400">{t.localNote}</p>
                                     </div>
-                                    <button onClick={() => setShowCart(false)} className="p-2 text-gray-400 hover:text-gray-600">
-                                        <Icon name="x" className="w-5 h-5" />
-                                    </button>
+                                    <div
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="flex items-center gap-1 relative shrink-0"
+                                    >
+                                        {cartSummary.itemCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowCartShareMenu(prev => !prev)}
+                                                className="px-2.5 py-1.5 bg-theme-50 hover:bg-theme-100 text-theme-700 border border-theme-200 rounded-xl text-xs font-black flex items-center gap-1 active:scale-95 transition"
+                                            >
+                                                <span>📤</span>
+                                                <span>分享</span>
+                                            </button>
+                                        )}
+                                        <button
+                                            onClick={() => { setShowCart(false); setShowCartShareMenu(false); }}
+                                            className="p-2 text-gray-400 hover:text-gray-600"
+                                        >
+                                            <Icon name="x" className="w-5 h-5" />
+                                        </button>
+
+                                        {showCartShareMenu && (
+                                            <div className="absolute right-0 top-11 z-40 w-48 bg-white rounded-2xl shadow-xl border border-gray-100 p-1.5 space-y-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setShowCartShareMenu(false);
+                                                        generateCartPoster();
+                                                    }}
+                                                    className="w-full px-3 py-2.5 rounded-xl text-xs font-black text-theme-700 bg-theme-50/70 hover:bg-theme-100 flex items-center gap-2 transition"
+                                                >
+                                                    <span>🖼️</span>
+                                                    <span>生成清單長圖</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setShowCartShareMenu(false);
+                                                        handleCopyCartShare();
+                                                    }}
+                                                    className="w-full px-3 py-2.5 rounded-xl text-xs font-black text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 transition"
+                                                >
+                                                    <span>💬</span>
+                                                    <span>分享到微信（複製）</span>
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setShowCartShareMenu(false);
+                                                        handleShareCartWhatsApp();
+                                                    }}
+                                                    className="w-full px-3 py-2.5 rounded-xl text-xs font-black text-green-700 hover:bg-green-50 flex items-center gap-2 transition"
+                                                >
+                                                    <span>📲</span>
+                                                    <span>分享到 WhatsApp</span>
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
                                 </div>
 
                                 {cartSummary.itemCount === 0 ? (
@@ -3184,6 +3946,25 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             <Icon name="x" className="w-5 h-5" />
                                         </button>
                                     </div>
+
+                                    {/* 結帳後拍收銀小票批量匯入 */}
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setShowAddItem(false);
+                                            setReceiptError('');
+                                            setReceiptItems([]);
+                                            setReceiptStore(currentStores.includes(lastUsedStore) ? lastUsedStore : (currentStores[0] || ''));
+                                            setShowReceiptModal(true);
+                                        }}
+                                        className="w-full py-3 px-3.5 bg-gradient-to-r from-amber-50 to-orange-50 hover:from-amber-100/80 hover:to-orange-100/80 border border-amber-200 rounded-2xl flex items-center justify-between gap-2 active:scale-[0.99] transition"
+                                    >
+                                        <div className="text-left">
+                                            <p className="text-xs font-black text-amber-900">🧾 拍收銀小票・一次批量匯入多件</p>
+                                            <p className="text-[10px] font-bold text-amber-700/80 mt-0.5">結帳拍 1 張小票自動抓全部商品與價錢（只扣 1 次 AI）</p>
+                                        </div>
+                                        <span className="text-amber-600 text-xs font-black shrink-0">開啟 ▶</span>
+                                    </button>
 
                                     {/* AI 多圖綜合掃描區塊 */}
                                     <div className="border-2 border-dashed border-theme-200 bg-theme-50/40 rounded-3xl p-3.5 space-y-3">
@@ -3939,6 +4720,10 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                                 </div>
                                             )}
                                             <p className="text-xs font-bold text-theme-700 font-mono">📱 {currentUser.fullPhone}</p>
+                                            <div className="inline-flex items-center gap-1 mt-1 px-2.5 py-0.5 rounded-full bg-amber-100/90 border border-amber-200/80 text-[11px] font-black text-amber-800">
+                                                <span>💰 累計已省</span>
+                                                <span className="font-mono text-amber-900">$ {currentUserSaved.toFixed(2)}</span>
+                                            </div>
                                         </div>
 
                                         
@@ -5295,6 +6080,279 @@ ${extraImgBase64 ? '- 已附上此商品的【配料表 / 營養標籤照片】�
                                             )}
                                         </div>
                                     )}
+                                </div>
+                            </div>
+                        );
+                    })()}
+
+                    {/* 歷史價格紀錄彈窗 */}
+                    {priceHistoryModal && (() => {
+                        const { itemName, pr, stats } = priceHistoryModal;
+                        const maxVal = stats.highest || 1;
+                        return (
+                            <div
+                                onClick={() => setPriceHistoryModal(null)}
+                                className="fixed inset-0 bg-black/55 backdrop-blur-sm z-[135] flex items-end sm:items-center justify-center p-3"
+                            >
+                                <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="bg-white w-full max-w-sm rounded-[2rem] p-5 shadow-2xl space-y-4 max-h-[82dvh] overflow-y-auto"
+                                >
+                                    <div className="flex justify-between items-start gap-2">
+                                        <div>
+                                            <p className="text-xs font-black text-sky-600">📈 歷史價格紀錄</p>
+                                            <h3 className="text-base font-black text-gray-800">{itemName}</h3>
+                                            <p className="text-[11px] font-bold text-gray-400">🏪 {pr.store}</p>
+                                        </div>
+                                        <button onClick={() => setPriceHistoryModal(null)} className="p-1.5 text-gray-400 hover:text-gray-600">
+                                            <Icon name="x" className="w-5 h-5" />
+                                        </button>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-2.5 text-center">
+                                            <p className="text-[10px] font-bold text-emerald-700">歷史最低</p>
+                                            <p className="text-lg font-black text-emerald-800">${stats.lowest ?? '-'}</p>
+                                        </div>
+                                        <div className="bg-rose-50 border border-rose-100 rounded-2xl p-2.5 text-center">
+                                            <p className="text-[10px] font-bold text-rose-700">歷史最高</p>
+                                            <p className="text-lg font-black text-rose-700">${stats.highest ?? '-'}</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="space-y-2">
+                                        {[...stats.records].reverse().map((r, idx) => {
+                                            const num = parseFloat(r.price) || 0;
+                                            const pct = Math.max(12, Math.round((num / maxVal) * 100));
+                                            const dStr = r.updatedAt
+                                                ? new Date(r.updatedAt).toLocaleDateString('zh-HK', { month: '2-digit', day: '2-digit' })
+                                                : '';
+                                            return (
+                                                <div key={idx} className="space-y-1">
+                                                    <div className="flex items-center justify-between text-xs font-bold">
+                                                        <span className="text-gray-500">{dStr} <span className="text-[10px] text-amber-700">{r.tag && r.tag !== '原價' ? `[${r.tag}]` : ''}</span></span>
+                                                        <span className={`font-black ${num === stats.lowest ? 'text-emerald-700' : 'text-gray-800'}`}>
+                                                            ${r.price} {idx === 0 && '(最新)'}
+                                                        </span>
+                                                    </div>
+                                                    <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                                                        <div
+                                                            className={`h-full rounded-full ${num === stats.lowest ? 'bg-emerald-500' : 'bg-sky-400'}`}
+                                                            style={{ width: `${pct}%` }}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
+                    {/* 購物清單長圖預覽彈窗 */}
+                    {cartPosterUrl && (
+                        <div
+                            onClick={() => setCartPosterUrl('')}
+                            className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[145] flex items-center justify-center p-4"
+                        >
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="bg-white w-full max-w-sm rounded-[2rem] p-4 shadow-2xl max-h-[90dvh] flex flex-col space-y-3"
+                            >
+                                <div className="flex items-center justify-between shrink-0">
+                                    <div>
+                                        <h3 className="text-base font-black text-gray-800">🖼️ 採購清單長圖</h3>
+                                        <p className="text-[11px] font-bold text-gray-400">手機可長按圖片儲存或直接轉發給好友</p>
+                                    </div>
+                                    <button onClick={() => setCartPosterUrl('')} className="p-1.5 text-gray-400 hover:text-gray-600">
+                                        <Icon name="x" className="w-5 h-5" />
+                                    </button>
+                                </div>
+
+                                <div className="flex-1 overflow-y-auto rounded-2xl bg-gray-100 p-2">
+                                    <img src={cartPosterUrl} alt="購物清單長圖" className="w-full rounded-xl shadow-sm" />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={handleNativeSharePoster}
+                                        className="py-2.5 bg-theme-600 hover:bg-theme-700 text-white rounded-2xl text-xs font-black active:scale-95 transition"
+                                    >
+                                        📤 分享給好友
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadCartPoster}
+                                        className="py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-black active:scale-95 transition"
+                                    >
+                                        💾 下載長圖
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* 拍收銀小票批量匯入彈窗 */}
+                    {showReceiptModal && (() => {
+                        const selectedCount = receiptItems.filter(r => r.checked && r.name.trim() && r.price).length;
+                        const existingNames = new Set(
+                            items
+                                .filter(i => (i.region || '澳門') === activeRegion)
+                                .map(i => (i.name || '').trim().toLowerCase())
+                        );
+                        return (
+                            <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[138] flex items-end sm:items-center justify-center p-3">
+                                <div className="bg-white w-full max-w-md rounded-[2rem] p-5 shadow-2xl max-h-[90dvh] flex flex-col space-y-3.5">
+                                    <div className="flex justify-between items-start gap-2 shrink-0">
+                                        <div>
+                                            <h3 className="text-lg font-black text-gray-800">🧾 拍收銀小票批量匯入</h3>
+                                            <p className="text-[11px] font-bold text-gray-400">拍 1 張收據即可一次匯入整批商品（只扣 1 次 AI）</p>
+                                        </div>
+                                        <button
+                                            onClick={() => !receiptImporting && setShowReceiptModal(false)}
+                                            className="p-2 text-gray-400 hover:text-gray-600"
+                                        >
+                                            <Icon name="x" className="w-5 h-5" />
+                                        </button>
+                                    </div>
+
+                                    {/* 拍照 / 選相簿 */}
+                                    <div className="grid grid-cols-2 gap-2 shrink-0">
+                                        <label className={`py-2.5 bg-theme-600 text-white rounded-2xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition ${receiptLoading ? 'opacity-60 pointer-events-none' : ''}`}>
+                                            <Icon name="camera" className="w-4 h-4" />
+                                            {receiptLoading ? 'AI 辨識小票中...' : '📸 拍小票照片'}
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                capture="environment"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    const f = e.target.files?.[0];
+                                                    if (f) runReceiptScan(f);
+                                                    e.target.value = '';
+                                                }}
+                                            />
+                                        </label>
+                                        <label className={`py-2.5 bg-white border border-theme-200 text-theme-700 rounded-2xl text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 transition ${receiptLoading ? 'opacity-60 pointer-events-none' : ''}`}>
+                                            <Icon name="upload" className="w-4 h-4" />
+                                            🖼️ 相簿選小票
+                                            <input
+                                                type="file"
+                                                accept="image/*"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                    const f = e.target.files?.[0];
+                                                    if (f) runReceiptScan(f);
+                                                    e.target.value = '';
+                                                }}
+                                            />
+                                        </label>
+                                    </div>
+
+                                    {receiptError && (
+                                        <div className="bg-red-50 text-red-600 text-xs font-bold p-2.5 rounded-2xl text-center shrink-0">
+                                            {receiptError}
+                                        </div>
+                                    )}
+
+                                    {/* 超市選擇 */}
+                                    <div className="flex items-center gap-2 bg-gray-50 p-2.5 rounded-2xl border border-gray-200 shrink-0">
+                                        <span className="text-xs font-black text-gray-600 shrink-0">🏪 對應超市</span>
+                                        <select
+                                            value={receiptStore}
+                                            onChange={(e) => setReceiptStore(e.target.value)}
+                                            className="flex-1 p-1.5 bg-white border border-gray-200 rounded-xl text-xs font-black text-theme-700 outline-none"
+                                        >
+                                            <option value="">-- 請選擇超市 --</option>
+                                            {receiptStore && !currentStores.includes(receiptStore) && (
+                                                <option value={receiptStore}>{receiptStore}（小票辨識）</option>
+                                            )}
+                                            {currentStores.map(s => <option key={s} value={s}>{s}</option>)}
+                                        </select>
+                                    </div>
+
+                                    {/* 辨識結果清單 */}
+                                    <div className="flex-1 overflow-y-auto space-y-2 pr-0.5 min-h-[140px]">
+                                        {receiptItems.length === 0 ? (
+                                            <div className="py-10 text-center bg-gray-50 rounded-2xl border border-dashed border-gray-200 space-y-1.5 px-4">
+                                                <p className="text-2xl">🧾</p>
+                                                <p className="text-xs font-black text-gray-500">尚未掃描收銀小票</p>
+                                                <p className="text-[11px] font-bold text-gray-400">把小票攤平拍清楚，系統會自動列出每件商品、價錢與分類供你確認</p>
+                                            </div>
+                                        ) : (
+                                            receiptItems.map((row, idx) => {
+                                                const isDup = existingNames.has(row.name.trim().toLowerCase());
+                                                return (
+                                                    <div key={row.id} className={`p-2.5 rounded-2xl border space-y-2 ${row.checked ? 'bg-white border-theme-200' : 'bg-gray-50 border-gray-100 opacity-55'}`}>
+                                                        <div className="flex items-center gap-2">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={row.checked}
+                                                                onChange={() => setReceiptItems(prev => prev.map((x, i) => i === idx ? { ...x, checked: !x.checked } : x))}
+                                                                className="w-4 h-4 accent-emerald-600 shrink-0"
+                                                            />
+                                                            <input
+                                                                type="text"
+                                                                value={row.name}
+                                                                onChange={(e) => setReceiptItems(prev => prev.map((x, i) => i === idx ? { ...x, name: e.target.value } : x))}
+                                                                className="flex-1 min-w-0 px-2 py-1 bg-gray-50 border border-gray-200 rounded-lg text-xs font-black text-gray-800 outline-none"
+                                                            />
+                                                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full shrink-0 ${isDup ? 'bg-sky-100 text-sky-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                                                                {isDup ? '更新報價' : '新增'}
+                                                            </span>
+                                                        </div>
+                                                        <div className="flex items-center gap-1.5 pl-6">
+                                                            <div className="flex items-center bg-gray-50 border border-gray-200 rounded-lg px-2 py-1 w-24">
+                                                                <span className="text-xs font-black text-gray-400 mr-1">$</span>
+                                                                <input
+                                                                    type="number"
+                                                                    inputMode="decimal"
+                                                                    value={row.price}
+                                                                    onChange={(e) => setReceiptItems(prev => prev.map((x, i) => i === idx ? { ...x, price: e.target.value } : x))}
+                                                                    className="w-full bg-transparent text-xs font-black text-theme-700 outline-none"
+                                                                />
+                                                            </div>
+                                                            <select
+                                                                value={row.category}
+                                                                onChange={(e) => setReceiptItems(prev => prev.map((x, i) => i === idx ? { ...x, category: e.target.value } : x))}
+                                                                className="flex-1 px-2 py-1 bg-gray-50 border border-gray-200 rounded-lg text-[11px] font-bold text-gray-600 outline-none"
+                                                            >
+                                                                {categoryList.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
+                                                            </select>
+                                                            <select
+                                                                value={row.tag}
+                                                                onChange={(e) => setReceiptItems(prev => prev.map((x, i) => i === idx ? { ...x, tag: e.target.value } : x))}
+                                                                className="w-16 px-1.5 py-1 bg-gray-50 border border-gray-200 rounded-lg text-[11px] font-bold text-gray-600 outline-none"
+                                                            >
+                                                                {TAGS.map(tg => <option key={tg} value={tg}>{tg}</option>)}
+                                                            </select>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })
+                                        )}
+                                    </div>
+
+                                    <div className="flex gap-2 pt-1 shrink-0">
+                                        <button
+                                            type="button"
+                                            disabled={receiptImporting}
+                                            onClick={() => setShowReceiptModal(false)}
+                                            className="flex-1 py-3 bg-gray-100 text-gray-600 rounded-2xl text-xs font-black"
+                                        >
+                                            {t.cancel}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={receiptImporting || selectedCount === 0}
+                                            onClick={handleImportReceiptItems}
+                                            className="flex-[2] py-3 bg-theme-600 hover:bg-theme-700 text-white rounded-2xl text-xs font-black shadow-lg active:scale-95 transition disabled:opacity-50"
+                                        >
+                                            {receiptImporting ? '匯入同步中...' : `✅ 一鍵匯入已勾選（${selectedCount} 件）`}
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         );
