@@ -181,18 +181,12 @@
             const isHttp = typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol);
             const host = typeof window !== 'undefined' ? window.location.hostname : '';
             const endpoints = [];
-            if (isHttp) {
-                if (host.includes('vercel.app')) {
-                    endpoints.push('/api/api', '/.netlify/functions/api');
-                } else {
-                    endpoints.push('/.netlify/functions/api', '/api/api');
-                }
-            }
-            if (!isHttp || !host.includes('mihou-supermarket-app.vercel.app')) {
+            if (isHttp && host.includes('vercel.app')) {
+                endpoints.push('/api/api');
+            } else if (isHttp) {
+                endpoints.push('/.netlify/functions/api', '/api/api');
+            } else {
                 endpoints.push('https://mihou-supermarket-app.vercel.app/api/api');
-            }
-            if (!isHttp || !host.includes('mihou-app.netlify.app')) {
-                endpoints.push('https://mihou-app.netlify.app/.netlify/functions/api');
             }
             let lastErr = null;
             for (const ep of endpoints) {
